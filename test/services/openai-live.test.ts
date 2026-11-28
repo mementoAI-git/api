@@ -1,5 +1,10 @@
 import {afterEach, describe, expect, it, vi} from 'vitest';
 
+vi.mock('../../src/utils/config', async original => ({
+  ...(await original<typeof import('../../src/utils/config')>()),
+  OPENAI_API_KEY: 'test-key',
+}));
+
 import {
   OpenAiLiveError,
   createLiveSession,
@@ -15,7 +20,10 @@ const session = {
   store: false,
 };
 
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
 
 describe('createLiveSession', () => {
   it('sends the webrtc transport and returns id and answer', async () => {
@@ -34,7 +42,7 @@ describe('createLiveSession', () => {
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://api.openai.com/v1/live/sessions');
     expect(init.method).toBe('POST');
-    expect(init.headers.Authorization).toMatch(/^Bearer /);
+    expect(init.headers.Authorization).toBe('Bearer test-key');
     expect(JSON.parse(init.body)).toEqual({
       session,
       transport: {type: 'webrtc', sdp: 'OFFER'},
@@ -95,5 +103,27 @@ describe('downloadLiveRecording', () => {
     expect(err).toBeInstanceOf(OpenAiLiveError);
     expect(err.status).toBe(404);
     expect(err.code).toBeNull();
+  });
+
+  it('times out when the body stalls after headers', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((_url: string, init: {signal: AbortSignal}) => {
+        const body = new ReadableStream({
+          start(controller) {
+            init.signal.addEventListener('abort', () =>
+              controller.error(new DOMException('aborted', 'AbortError')),
+            );
+          },
+        });
+        return Promise.resolve(new Response(body, {status: 200}));
+      }),
+    );
+    const pending = downloadLiveRecording('live_1').catch(e => e);
+    await vi.advanceTimersByTimeAsync(60_000);
+    const err = await pending;
+    expect(err).toBeInstanceOf(OpenAiLiveError);
+    expect([err.status, err.code]).toEqual([0, 'timeout']);
   });
 });

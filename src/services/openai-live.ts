@@ -17,15 +17,20 @@ export class OpenAiLiveError extends Error {
   }
 }
 
-async function request(
+/**
+ * Runs the request and `read` under one timeout, so a server that sends
+ * headers and then stalls the body is still cut off.
+ */
+async function request<T>(
   path: string,
   init: {method: string; body?: string},
   timeoutMs: number,
-): Promise<Response> {
+  read: (res: Response) => Promise<T>,
+): Promise<T> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    return await fetch(`${BASE_URL}${path}`, {
+    const res = await fetch(`${BASE_URL}${path}`, {
       method: init.method,
       body: init.body,
       headers: {
@@ -34,7 +39,9 @@ async function request(
       },
       signal: controller.signal,
     });
+    return await read(res);
   } catch (err) {
+    if (err instanceof OpenAiLiveError) throw err;
     const name = (err as {name?: string}).name;
     const timedOut =
       controller.signal.aborted ||
@@ -69,7 +76,7 @@ export async function createLiveSession(body: {
   session: LiveSessionConfig;
   sdp: string;
 }): Promise<{sessionId: string; sdp: string}> {
-  const res = await request(
+  return request(
     '/v1/live/sessions',
     {
       method: 'POST',
@@ -79,28 +86,32 @@ export async function createLiveSession(body: {
       }),
     },
     SESSION_TIMEOUT_MS,
+    async res => {
+      if (res.status !== 201) throw await failure(res);
+      const json = (await res.json()) as {
+        session?: {id?: string};
+        transport?: {sdp?: string};
+      };
+      const sessionId = json.session?.id;
+      const sdp = json.transport?.sdp;
+      if (!sessionId || !sdp) {
+        throw new OpenAiLiveError('OpenAI Live response malformed', 201, null);
+      }
+      return {sessionId, sdp};
+    },
   );
-  if (res.status !== 201) throw await failure(res);
-  const json = (await res.json()) as {
-    session?: {id?: string};
-    transport?: {sdp?: string};
-  };
-  const sessionId = json.session?.id;
-  const sdp = json.transport?.sdp;
-  if (!sessionId || !sdp) {
-    throw new OpenAiLiveError('OpenAI Live response malformed', 201, null);
-  }
-  return {sessionId, sdp};
 }
 
 export async function downloadLiveRecording(
   sessionId: string,
 ): Promise<Buffer> {
-  const res = await request(
+  return request(
     `/v1/live/sessions/${encodeURIComponent(sessionId)}/content`,
     {method: 'GET'},
     DOWNLOAD_TIMEOUT_MS,
+    async res => {
+      if (!res.ok) throw await failure(res);
+      return Buffer.from(await res.arrayBuffer());
+    },
   );
-  if (!res.ok) throw await failure(res);
-  return Buffer.from(await res.arrayBuffer());
 }
