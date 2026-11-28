@@ -144,6 +144,21 @@ describe('runtime security configuration', () => {
     }
   });
 
+  it('requires the OpenAI key and delegate model when openai is the default voice', () => {
+    const openai = {...productionEnv, VOICE_PROVIDER_DEFAULT: 'openai'};
+    expect(() => validateRuntimeConfig(openai)).toThrow('OPENAI_API_KEY');
+    expect(() =>
+      validateRuntimeConfig({...openai, OPENAI_API_KEY: 'k'}),
+    ).toThrow('OPENAI_LIVE_DELEGATE_MODEL');
+    expect(() =>
+      validateRuntimeConfig({
+        ...openai,
+        OPENAI_API_KEY: 'k',
+        OPENAI_LIVE_DELEGATE_MODEL: 'm',
+      }),
+    ).not.toThrow();
+  });
+
   it('enforces storage limits unless explicitly switched off', () => {
     // Both deployments run NODE_ENV=production, so the default must not hinge on it.
     expect(storageQuotaEnforced({NODE_ENV: 'production'})).toBe(true);

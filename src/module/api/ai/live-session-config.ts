@@ -31,12 +31,16 @@ const CALL_ACTIONS_CAPABILITY = 'call_actions';
  */
 export const SERVER_TOOLS_CAPABILITY = 'server_tools';
 
+/** Builds that can run a call over OpenAI GPT-Live (WebRTC). */
+export const OPENAI_LIVE_CAPABILITY = 'openai_live';
+
 export function parseVoiceClientCapabilities(raw: unknown): {
   memoryTool: boolean;
   callActions: boolean;
   serverTools: boolean;
   screenControl: boolean;
   screenFields: boolean;
+  openaiLive: boolean;
 } {
   const capabilities =
     typeof raw === 'string' ? raw.split(',').map(value => value.trim()) : [];
@@ -48,6 +52,7 @@ export function parseVoiceClientCapabilities(raw: unknown): {
     serverTools: capabilities.includes(SERVER_TOOLS_CAPABILITY),
     screenControl: capabilities.includes(SCREEN_CONTROL_CAPABILITY),
     screenFields: capabilities.includes(SCREEN_FIELDS_CAPABILITY),
+    openaiLive: capabilities.includes(OPENAI_LIVE_CAPABILITY),
   };
 }
 
