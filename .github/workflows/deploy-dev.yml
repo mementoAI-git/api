@@ -368,6 +368,59 @@ jobs:
           REMOTE
 
       # ────────────────────────────────────────────────────────
+      # Discord feedback webhook: GitHub secret -> server .env.
+      # In-app feedback is posted to Discord with it; without it the
+      # API skips Discord and only emails support.
+      # ────────────────────────────────────────────────────────
+      - name: Sync Discord feedback webhook
+        shell: bash
+        env:
+          DISCORD_FEEDBACK_WEBHOOK_URL: ${{ secrets.DISCORD_FEEDBACK_WEBHOOK_URL }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$DISCORD_FEEDBACK_WEBHOOK_URL" ]; then
+            echo "::warning::DISCORD_FEEDBACK_WEBHOOK_URL is not set; the .env was left unchanged."
+            exit 0
+          fi
+
+          # A strict format keeps the value safe to embed in the script.
+          if ! [[ "$DISCORD_FEEDBACK_WEBHOOK_URL" =~ ^https://(discord|discordapp)\.com/api/webhooks/[0-9]+/[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::DISCORD_FEEDBACK_WEBHOOK_URL must be a Discord webhook URL"
+            exit 1
+          fi
+
+          ssh \
+            -T \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 \
+            -i ~/.ssh/deploy_key \
+            -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" \
+            "bash -s -- '$DEPLOY_ROOT/.env'" <<REMOTE
+          set -euo pipefail
+          ENV_FILE="\$1"
+          if [ ! -f "\$ENV_FILE" ]; then
+            echo "::error::\$ENV_FILE does not exist"
+            exit 1
+          fi
+          TMP="\$(mktemp "\$ENV_FILE.XXXXXX")"
+          trap 'rm -f "\$TMP"' EXIT
+          grep -v -E '^(export )?DISCORD_FEEDBACK_WEBHOOK_URL=' \
+            "\$ENV_FILE" > "\$TMP" || true
+          echo 'DISCORD_FEEDBACK_WEBHOOK_URL=$DISCORD_FEEDBACK_WEBHOOK_URL' >> "\$TMP"
+          if cmp -s "\$TMP" "\$ENV_FILE"; then
+            echo "Discord feedback webhook is already current."
+            exit 0
+          fi
+          chmod --reference="\$ENV_FILE" "\$TMP"
+          mv -f "\$TMP" "\$ENV_FILE"
+          trap - EXIT
+          echo "Discord feedback webhook written to \$ENV_FILE."
+          REMOTE
+
+      # ────────────────────────────────────────────────────────
       # Sign in with Apple key: GitHub secrets -> server .env.
       # Used to revoke a user's Apple sign-in when they delete
       # their account (App Store Guideline 5.1.1(v)). The .p8 key
