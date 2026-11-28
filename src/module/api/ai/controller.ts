@@ -28,6 +28,9 @@ import {searchMemoriesForVoice} from './voice/memory-search';
 import {validTimeZone} from './voice/local-time';
 import {UnknownVoiceToolError, runVoiceServerTool} from './voice/server-tools';
 import {parseVoiceClientCapabilities} from './live-session-config';
+import {chooseVoiceProvider} from './voice/provider';
+import {signVoiceSessionTicket} from './voice/session-ticket';
+import {VOICE_PROVIDER_DEFAULT} from '../../../utils/config';
 import {
   endVoiceCall as endCall,
   getVoiceCallSummary,
@@ -254,8 +257,23 @@ export async function getEphemeralToken(
     const timeZone = validTimeZone(req.query.timezone);
     // Refuses a call past its time limit before any session work starts.
     voiceCallTime(req.auth.id, req.query.call_ticket, now);
-    const {memoryTool, callActions, serverTools, screenControl, screenFields} =
-      parseVoiceClientCapabilities(req.query.capabilities);
+    const {
+      memoryTool,
+      callActions,
+      serverTools,
+      screenControl,
+      screenFields,
+      openaiLive,
+    } = parseVoiceClientCapabilities(req.query.capabilities);
+    const provider = chooseVoiceProvider({
+      providerDefault: VOICE_PROVIDER_DEFAULT,
+      openaiLive,
+      connectionCall: Boolean(req.query.person_id),
+    });
+    const callId =
+      typeof req.query.call_id === 'string' ? req.query.call_id.trim() : '';
+    if (provider === 'openai' && (!callId || callId.length > 100))
+      throw new BadRequestException('Invalid call_id');
     const prepared = service.createEphemeralToken(
       req.auth.id,
       memoryId,
@@ -277,6 +295,7 @@ export async function getEphemeralToken(
         screenControl,
         screenFields,
         timeZone,
+        provider,
         timer,
       },
     );
@@ -297,20 +316,44 @@ export async function getEphemeralToken(
     // Every call gets a ticket, limited or not: reconnects keep the call's
     // start, and usage check-ins (POST /ai/voice/usage) name the call by it.
     const startedAt = callStartedAt(req.auth.id, req.query.call_ticket, now);
-    return responsHandler(
-      res,
-      StatusCodes.OK,
-      message,
-      callTime
-        ? {...data, ...callTime}
-        : {
-            ...data,
-            call_ticket:
-              startedAt === now
-                ? issueCallTicket(req.auth.id, now)
-                : String(req.query.call_ticket),
-          },
-    );
+    const withCallTime = callTime
+      ? {...data, ...callTime}
+      : {
+          ...data,
+          call_ticket:
+            startedAt === now
+              ? issueCallTicket(req.auth.id, now)
+              : String(req.query.call_ticket),
+        };
+    if (provider !== 'openai') {
+      return responsHandler(res, StatusCodes.OK, message, withCallTime);
+    }
+    // OpenAI calls carry what the server decided in a signed ticket the app
+    // hands back unchanged when it opens the call.
+    const sessionTicket = signVoiceSessionTicket({
+      userId: req.auth.id,
+      callId,
+      memoryId: data.memoryId,
+      capabilities: {
+        memoryTool,
+        callActions,
+        serverTools,
+        screenControl,
+        screenFields: screenControl && screenFields,
+      },
+      callTicket: withCallTime.call_ticket,
+      timeZone: timeZone ?? 'UTC',
+      record: req.query.record === '1',
+      deviceModel: deviceModel || null,
+      callSecondsLeft:
+        'call_seconds_left' in withCallTime
+          ? withCallTime.call_seconds_left
+          : null,
+    });
+    return responsHandler(res, StatusCodes.OK, message, {
+      ...withCallTime,
+      session_ticket: sessionTicket,
+    });
   } catch (error) {
     next(error);
   }

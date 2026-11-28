@@ -634,6 +634,22 @@ const aiDocs = {
           description:
             "The device's IANA time zone, so Memento knows the host's local date and time. Invalid values are ignored.",
         },
+        {
+          name: 'call_id',
+          in: 'query',
+          required: false,
+          schema: {type: 'string', maxLength: 100},
+          description:
+            "The client's id for this call. Required when the server answers with OpenAI (capability openai_live, server default openai); ignored otherwise.",
+        },
+        {
+          name: 'record',
+          in: 'query',
+          required: false,
+          schema: {type: 'string', enum: ['0', '1']},
+          description:
+            "'1' when the call is being recorded. Carried in the session ticket for OpenAI calls.",
+        },
       ],
       responses: {
         200: {
@@ -647,7 +663,31 @@ const aiDocs = {
                   data: {
                     type: 'object',
                     properties: {
-                      token: {type: 'string'},
+                      provider: {
+                        type: 'string',
+                        enum: ['gemini', 'openai'],
+                        description:
+                          'Who runs the call. openai only when the server default is openai and the client sent openai_live.',
+                      },
+                      token: {
+                        type: 'string',
+                        description:
+                          'Gemini calls only. OpenAI calls have no token.',
+                      },
+                      session_ticket: {
+                        type: 'string',
+                        description:
+                          'OpenAI calls only. Signed ticket (valid 10 minutes) the app hands back unchanged when it opens the call.',
+                      },
+                      call_ticket: {
+                        type: 'string',
+                        description: 'Identifies the call across reconnects.',
+                      },
+                      call_seconds_left: {
+                        type: 'integer',
+                        description:
+                          'Seconds left on the call when a limit applies.',
+                      },
                       expiresAt: {type: 'string', format: 'date-time'},
                       voice: {type: 'object'},
                       live: {type: 'object'},

@@ -61,6 +61,7 @@ import {
 } from './live-session-config';
 import {recordAiMetric} from '../../../services/ai/metrics';
 import {voiceSessionContextFor} from './voice/session-context';
+import type {VoiceLiveProvider} from './voice/provider';
 import {allowsSpeakerFullDuplex} from './voice/device-policy';
 import {SERVER_TOOL_NAMES} from './voice/server-tool-declarations';
 import {
@@ -92,6 +93,8 @@ import {
   ELEVENLABS_TTS_MODEL_ID,
   OPENROUTER_CRITICAL_ENABLED,
   VOICE_TURN_AB_PERCENT,
+  OPENAI_LIVE_MODEL,
+  OPENAI_LIVE_VOICE,
   FRONTEND_URL,
 } from '../../../utils/config';
 import {
@@ -1389,6 +1392,8 @@ export async function createEphemeralToken(
     screenFields?: boolean;
     /** The device's IANA time zone, validated. */
     timeZone?: string;
+    /** Chosen by the controller; OpenAI calls get no Gemini token. */
+    provider?: VoiceLiveProvider;
     timer?: StepTimer;
   } = {},
 ) {
@@ -1428,6 +1433,46 @@ export async function createEphemeralToken(
         timer,
         resuming: Boolean(resumeHandle),
       });
+
+  const toolNames = [
+    ...(memoryTool ? [SEARCH_MEMORIES_TOOL_NAME] : []),
+    ...(callActions ? CALL_ACTION_TOOL_NAMES : []),
+    ...(serverTools ? SERVER_TOOL_NAMES : []),
+    ...(screenControl ? SCREEN_CONTROL_TOOL_NAMES : []),
+    ...(screenFields ? SCREEN_FIELDS_TOOL_NAMES : []),
+  ];
+
+  if (client.provider === 'openai') {
+    // The voice context is cached by voiceSessionContextFor; the OpenAI
+    // session reloads it from there. No token: the app gets a session ticket.
+    void recordAiMetric({
+      event: 'prompt_version_used',
+      task: 'voice_session',
+      endpoint: '/ai/ephemeral-token',
+      user: userId,
+      prompt_version: VOICE_PROMPT_VERSION,
+    });
+    return {
+      message: 'Ephemeral token created successfully',
+      data: {
+        provider: 'openai' as const,
+        greetingInstruction: voiceContext.greetingInstruction,
+        memoryId: voiceContext.memoryId ?? null,
+        promptVersion: VOICE_PROMPT_VERSION,
+        tools: toolNames,
+        serverTools: serverTools ? SERVER_TOOL_NAMES : [],
+        live: {
+          model: OPENAI_LIVE_MODEL,
+          voice: {
+            id: OPENAI_LIVE_VOICE,
+            name: OPENAI_LIVE_VOICE,
+            provider: 'openai' as const,
+          },
+        },
+        speakerFullDuplex: allowsSpeakerFullDuplex(client.deviceModel),
+      },
+    };
+  }
 
   const expireTime = dayjs().add(30, 'minute').toDate();
   // 10 min gives mobile clients a realistic window to establish the WebSocket
@@ -1483,6 +1528,7 @@ export async function createEphemeralToken(
   return {
     message: 'Ephemeral token created successfully',
     data: {
+      provider: 'gemini' as const,
       token: token.name,
       connectionSessionId:
         'connectionSessionId' in voiceContext
@@ -1494,13 +1540,7 @@ export async function createEphemeralToken(
       greetingInstruction: voiceContext.greetingInstruction,
       memoryId: voiceContext.memoryId ?? null,
       promptVersion: VOICE_PROMPT_VERSION,
-      tools: [
-        ...(memoryTool ? [SEARCH_MEMORIES_TOOL_NAME] : []),
-        ...(callActions ? CALL_ACTION_TOOL_NAMES : []),
-        ...(serverTools ? SERVER_TOOL_NAMES : []),
-        ...(screenControl ? SCREEN_CONTROL_TOOL_NAMES : []),
-        ...(screenFields ? SCREEN_FIELDS_TOOL_NAMES : []),
-      ],
+      tools: toolNames,
       // The app forwards these to POST /ai/voice/tools/:name.
       serverTools: serverTools ? SERVER_TOOL_NAMES : [],
       speakerFullDuplex: allowsSpeakerFullDuplex(client.deviceModel),
