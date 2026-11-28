@@ -42,15 +42,6 @@ const TEMPLATE_DATA: Record<string, Record<string, unknown>> = {
   'account-deactivated': {scheduledFor: 'Tomorrow'},
   'delete-account': {},
   'feedback-confirmation': {type: 'bug report', message: 'Hi'},
-  'team-feedback-notification': {
-    type: 'Bug',
-    label: 'bug report',
-    message: 'Hi',
-    userEmail: 'a@example.com',
-    feedbackId: 'f1',
-    submittedAt: 'Now',
-    screenshotUrl: '',
-  },
   'security-alert': {
     heading: 'Your password was',
     emphasis: 'changed',

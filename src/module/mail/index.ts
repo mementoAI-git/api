@@ -594,26 +594,37 @@ class MailService {
    * Notify team about new feedback
    */
   async notifyTeamFeedback(payload: INotifyTeamFeedback) {
-    const {type, message, name = 'Anonymous', screenshot, feedbackId} = payload;
-
-    const label = feedbackLabel(type);
-    const html = await this.renderTemplate('team-feedback-notification', {
+    const {
       type,
-      label,
       message,
-      name,
-      userEmail: payload.email,
-      screenshotUrl: screenshot,
+      name = 'Anonymous',
+      attachments,
       feedbackId,
-      submittedAt: formatEventTime(new Date()),
-      preheader: message.slice(0, 120),
-    });
+    } = payload;
+    const label = feedbackLabel(type);
+    const from = payload.email ? `${name} <${payload.email}>` : name;
+    const text = [
+      message,
+      '',
+      '---',
+      `From: ${from}`,
+      `Type: ${type}`,
+      `Submitted: ${formatEventTime(new Date())}`,
+      `Feedback ID: ${feedbackId}`,
+      ...(attachments.length ? [`Attachments: ${attachments.length}`] : []),
+    ].join('\n');
 
+    // Plain text, with the screenshots attached as files.
     await this.send({
       to: SUPPORT_MAILS,
       subject: `New ${label} from ${name}`,
       replyTo: payload.email || undefined,
-      html,
+      text,
+      attachments: attachments.map(({filename, content, contentType}) => ({
+        filename,
+        content,
+        contentType,
+      })),
     });
   }
 }
