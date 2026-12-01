@@ -27,6 +27,7 @@ import webhookRoutes from './webhook/routes';
 import {SENTRY_TUNNEL_ENABLED} from '../../utils/config';
 import {getReadiness} from '../../services/readiness';
 import staffRoutes from './staff/routes';
+import stagingGateRoutes from './staging-gate/routes';
 
 const API_ROUTES: ReadonlyArray<{path: string; router: IRouter}> = [
   {path: 'staff', router: staffRoutes},
@@ -54,6 +55,7 @@ const API_ROUTES: ReadonlyArray<{path: string; router: IRouter}> = [
   {path: 'public/profiles', router: publicProfileRoutes},
   {path: 'public/stories', router: publicStoryRoutes},
   {path: 'webhooks', router: webhookRoutes},
+  {path: 'staging-gate', router: stagingGateRoutes},
 ];
 
 function health(_req: Request, res: Response, _next: NextFunction) {
