@@ -4,7 +4,14 @@ import type {RequestContext} from '../../../contracts/response';
 import type {SessionClaims, SessionPayload} from '../../../contracts/session';
 import {toPublicUser} from '../../../contracts/public-user';
 import {createTokenPair, verifyRefreshToken} from '../../../utils/helpers';
-import {UnauthorizedException} from '../../../utils/service-error';
+import {
+  ForbiddenException,
+  UnauthorizedException,
+} from '../../../utils/service-error';
+import {
+  STAGING_ACCESS_DENIED_MESSAGE,
+  isStagingAccountAllowed,
+} from '../../../utils/staging-access';
 import {assertActiveSecurityState} from './security-state';
 import AuthSession from '../../database/model/auth-session';
 import User, {type IUser} from '../../database/model/user';
@@ -45,6 +52,10 @@ export async function createSession(
   context: Pick<RequestContext, 'client'>,
   options: SessionOptions = {},
 ): Promise<SessionPayload> {
+  // Every sign-in path (password, OAuth, email link, passkey, 2FA) ends here.
+  if (!isStagingAccountAllowed(user.email)) {
+    throw new ForbiddenException(STAGING_ACCESS_DENIED_MESSAGE);
+  }
   const sessionId = randomUUID();
   const sessionVersion = user.session_version || 0;
   const tokens = createTokenPair(
