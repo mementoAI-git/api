@@ -5,6 +5,7 @@ import {
   setCachedJson,
 } from '../../../services/redis';
 import {UnauthorizedException} from '../../../utils/service-error';
+import {isStagingAccountAllowed} from '../../../utils/staging-access';
 import AuthSession from '../../database/model/auth-session';
 import User from '../../database/model/user';
 
@@ -15,6 +16,7 @@ export type SecurityState = {
   disabled: boolean;
   purge_status: 'active' | 'purge_pending' | 'purged';
   session_version: number;
+  email: string | null;
 };
 
 function cacheKey(userId: string): string {
@@ -25,10 +27,11 @@ async function loadSecurityState(
   userId: string,
 ): Promise<SecurityState | null> {
   const cached = await getCachedJson<SecurityState>(cacheKey(userId));
-  if (cached) return cached;
+  // Entries cached before `email` was added are re-read.
+  if (cached && 'email' in cached) return cached;
 
   const user = await User.findById(userId)
-    .select('deleted disabled purge_status session_version')
+    .select('deleted disabled purge_status session_version email')
     .lean();
   if (!user) return null;
 
@@ -37,6 +40,7 @@ async function loadSecurityState(
     disabled: user.disabled === true,
     purge_status: user.purge_status || 'active',
     session_version: user.session_version || 0,
+    email: user.email || null,
   };
   await setCachedJson(cacheKey(userId), state, CACHE_TTL_SECONDS);
   return state;
@@ -54,7 +58,8 @@ export async function assertActiveSecurityState(
     !state ||
     state.deleted ||
     state.disabled ||
-    state.purge_status !== 'active'
+    state.purge_status !== 'active' ||
+    !isStagingAccountAllowed(state.email)
   ) {
     throw new UnauthorizedException('Session is no longer active');
   }
