@@ -981,7 +981,7 @@ export async function deleteMemory(
     data: memory,
     message: delete_permanently
       ? 'Memory permanently deleted'
-      : 'Memory moved to Deleted for 30 days',
+      : 'Memory moved to Deleted for 14 days',
   };
 }
 

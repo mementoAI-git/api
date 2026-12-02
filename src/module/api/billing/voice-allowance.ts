@@ -1,7 +1,7 @@
 import VoiceUsage from '../../database/model/voice-usage';
 
 /**
- * Free members can use voice mode for 90 minutes each calendar month,
+ * Free members can use voice mode for 60 minutes each calendar month,
  * across as many calls as they like, so they can try it before upgrading.
  * Every member's calls are recorded, so the apps can show monthly and
  * all-time voice minutes on any plan.
@@ -9,7 +9,7 @@ import VoiceUsage from '../../database/model/voice-usage';
  * A month is the member's own calendar month: it starts at midnight on the
  * 1st in the time zone their app sends (UTC when it sends none).
  */
-export const FREE_VOICE_SECONDS_PER_MONTH = 90 * 60;
+export const FREE_VOICE_SECONDS_PER_MONTH = 60 * 60;
 
 /** The longest one call can count for, so a stray ticket can never record days. */
 const MAX_CALL_SECONDS = 6 * 60 * 60;

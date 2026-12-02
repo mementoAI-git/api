@@ -33,7 +33,7 @@ const create = () =>
     status: 'save',
   });
 
-describe('30-day memory recovery', () => {
+describe('14-day memory recovery', () => {
   beforeAll(connectTestDatabase);
   afterEach(async () => {
     await clearTestDatabase();
@@ -46,11 +46,11 @@ describe('30-day memory recovery', () => {
     const deleted = await moveMemoryToDeleted(original.id, 'owner', now);
     expect(deleted.status).toBe('deleted');
     expect(deleted.deleted_at).toEqual(now);
-    expect(deleted.delete_after).toEqual(later(30));
+    expect(deleted.delete_after).toEqual(later(14));
     expect(deleted.created_at).toEqual(original.created_at);
     expect(
       (await moveMemoryToDeleted(original.id, 'owner', later(2))).delete_after,
-    ).toEqual(later(30));
+    ).toEqual(later(14));
   });
   it('restores to active memories, clears recovery dates and returns the updated document', async () => {
     const original = await create();
@@ -82,9 +82,9 @@ describe('30-day memory recovery', () => {
     const active = await create();
     await moveMemoryToDeleted(expired.id, 'owner', now);
     await expect(
-      recoverDeletedMemory(expired.id, 'owner', later(30)),
+      recoverDeletedMemory(expired.id, 'owner', later(14)),
     ).rejects.toMatchObject({statusCode: 400});
-    expect(await purgeExpiredMemories(later(30))).toBe(1);
+    expect(await purgeExpiredMemories(later(14))).toBe(1);
     expect(await Memory.findById(expired.id)).toBeNull();
     expect(await Memory.findById(active.id)).not.toBeNull();
   });
@@ -108,7 +108,7 @@ describe('30-day memory recovery', () => {
     await backfillMemoryRecovery(mongoose.connection.db!, later(2));
     const saved = await Memory.findById(memory.id);
     expect(saved?.deleted_at).toEqual(now);
-    expect(saved?.delete_after).toEqual(later(30));
+    expect(saved?.delete_after).toEqual(later(14));
     expect(saved?.updated_at).toEqual(updated);
   });
   it('cleans up messages/bookmarks and unshared media, preserving files used by another memory or capsule', async () => {

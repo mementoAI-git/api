@@ -58,7 +58,7 @@ const FEATURE_ALIASES: Record<string, FeatureKey> = {
 const FEATURE_MESSAGES: Record<string, string> = {
   // Older mobile builds spot the voice paywall by "Voice mode requires Pro".
   voice_mode:
-    'You’ve used this month’s 90 free voice minutes. Voice mode requires Pro or Legacy to keep talking.',
+    'You’ve used this month’s 60 free voice minutes. Voice mode requires Pro or Legacy to keep talking.',
   supermemory: 'Supermemory requires Pro or Legacy.',
   upload_quality: 'High-quality uploads require Pro or Legacy.',
   storage: 'Storage limit reached. Upgrade to continue uploading.',
