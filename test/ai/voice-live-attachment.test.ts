@@ -24,9 +24,11 @@ vi.mock('../../src/module/api/file/service', () => ({
 }));
 
 import {
+  CALL_END_GRACE_MS,
   LiveCallAttachment,
   type SocketLike,
 } from '../../src/module/api/ai/voice/live-attachment';
+import {claimCallEnd} from '../../src/module/api/ai/voice/live-registry';
 import {runVoiceServerTool} from '../../src/module/api/ai/voice/server-tools';
 import {searchMemoriesForVoice} from '../../src/module/api/ai/voice/memory-search';
 import {recordVoiceTurns} from '../../src/module/api/ai/voice/turns';
@@ -403,6 +405,10 @@ describe('LiveCallAttachment', () => {
     });
     await attachment.settled();
     expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(3);
+    expect(endVoiceCall).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS);
+    await attachment.settled();
+    expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(3);
     expect(endVoiceCall).toHaveBeenCalledWith(USER_ID, ticket.callId, {
       memory_id: undefined,
       duration_seconds: 90,
@@ -491,15 +497,23 @@ describe('LiveCallAttachment', () => {
   });
 
   it('ends the call only when the last session for it closes', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
     const ticket = makeTicket();
     const first = await attach(ticket);
     const second = await attach(ticket);
 
     first.socket.event({type: 'session.closed', event_id: 'x1'});
     await first.attachment.settled();
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS);
+    await first.attachment.settled();
     expect(endVoiceCall).not.toHaveBeenCalled();
 
     second.socket.event({type: 'session.closed', event_id: 'x2'});
+    await second.attachment.settled();
+    // The call is only over once the grace period passes with nothing open.
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS - 1);
+    expect(endVoiceCall).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
     await second.attachment.settled();
     expect(endVoiceCall).toHaveBeenCalledTimes(1);
     expect(endVoiceCall).toHaveBeenCalledWith(
@@ -509,7 +523,68 @@ describe('LiveCallAttachment', () => {
     );
   });
 
+  it('keeps the call going when a reconnect registers within the grace period', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const ticket = makeTicket({record: true});
+    vi.mocked(downloadLiveRecording).mockImplementation(async id =>
+      id === 'recon-a' ? wav([1, 2, 3, 4]) : wav([5, 6, 7, 8]),
+    );
+    vi.mocked(persistUploadedFiles).mockResolvedValue([
+      {_id: 'bbbbbbbbbbbbbbbbbbbbbbbb'},
+    ] as never);
+
+    // The old session closes before the new one registers.
+    const a = await attach(ticket, 'recon-a');
+    a.socket.event({type: 'session.closed', event_id: 'g1'});
+    await a.attachment.settled();
+    await vi.advanceTimersByTimeAsync(5_000);
+    const b = await attach(ticket, 'recon-b');
+
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS);
+    await a.attachment.settled();
+    expect(endVoiceCall).not.toHaveBeenCalled();
+    expect(persistUploadedFiles).not.toHaveBeenCalled();
+
+    b.socket.event({type: 'session.closed', event_id: 'g2'});
+    await b.attachment.settled();
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS);
+    await b.attachment.settled();
+
+    expect(endVoiceCall).toHaveBeenCalledTimes(1);
+    expect(downloadLiveRecording).toHaveBeenCalledWith('recon-a');
+    expect(downloadLiveRecording).toHaveBeenCalledWith('recon-b');
+    expect(persistUploadedFiles).toHaveBeenCalledTimes(1);
+    const [files] = vi.mocked(persistUploadedFiles).mock.calls[0];
+    expect(readWav(files[0].buffer).data.length).toBe(16);
+    expect(saveVoiceCallRecording).toHaveBeenCalledTimes(1);
+  });
+
+  it('still saves the recording when ending the call fails, and frees the end for a retry', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const ticket = makeTicket({record: true});
+    vi.mocked(endVoiceCall).mockRejectedValueOnce(new Error('Mongo blip'));
+    vi.mocked(downloadLiveRecording).mockResolvedValue(wav([1, 2, 3, 4]));
+    vi.mocked(persistUploadedFiles).mockResolvedValue([
+      {_id: 'cccccccccccccccccccccccc'},
+    ] as never);
+
+    const {attachment, socket} = await attach(ticket);
+    socket.event({type: 'session.closed', event_id: 'f1'});
+    await attachment.settled();
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS);
+    await attachment.settled();
+
+    expect(endVoiceCall).toHaveBeenCalledTimes(1);
+    expect(saveVoiceCallRecording).toHaveBeenCalledWith(
+      USER_ID,
+      ticket.callId,
+      expect.objectContaining({file_id: 'cccccccccccccccccccccccc'}),
+    );
+    expect(await claimCallEnd(ticket.callId)).toBe(true);
+  });
+
   it('saves one joined recording when the last recorded session closes', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
     const ticket = makeTicket({record: true});
     const first = await attach(ticket, 'rec-a');
     const second = await attach(ticket, 'rec-b');
@@ -539,6 +614,8 @@ describe('LiveCallAttachment', () => {
       end_ms: 750,
     });
     second.socket.event({type: 'session.closed', event_id: 'r4'});
+    await second.attachment.settled();
+    await vi.advanceTimersByTimeAsync(CALL_END_GRACE_MS);
     await second.attachment.settled();
 
     expect(downloadLiveRecording).toHaveBeenCalledWith('rec-a');

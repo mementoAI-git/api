@@ -22,6 +22,7 @@ import {
   markLiveSessionClosed,
   nextTurnIndex,
   registerLiveSession,
+  releaseCallEnd,
   setNextTurnIndex,
   type LiveSegment,
 } from './live-registry';
@@ -66,6 +67,12 @@ const USAGE_INTERVAL_MS = 60_000;
 const ENDING_SOON_LEAD_MS = 2 * 60_000;
 const CLOSE_AFTER_TIME_UP_MS = 15_000;
 const DEFAULT_TURN_GAP_MS = 1_200;
+/**
+ * How long after the last open session of a call closes before the call is
+ * treated as over. On a reconnect the old session closes before the new one
+ * registers; this wait keeps that from ending the call.
+ */
+export const CALL_END_GRACE_MS = 20_000;
 
 /** This process, as the owner of the attach connections it holds. */
 const OWNER = `${hostname()}:${process.pid}`;
@@ -442,20 +449,46 @@ export class LiveCallAttachment {
     await markLiveSessionClosed(this.sessionId);
     this.socket?.close();
 
-    const sessions = await liveSessionsForCall(ticket.callId);
+    if (await this.anotherSessionOpen()) return;
+    const closedAt = this.now();
+    this.later(CALL_END_GRACE_MS, () =>
+      this.track(this.finishCallIfIdle(closedAt)),
+    );
+  }
+
+  private async anotherSessionOpen(): Promise<boolean> {
+    const sessions = await liveSessionsForCall(this.ticket.callId);
     for (const other of sessions) {
-      if (other !== this.sessionId && (await isLiveSessionOpen(other))) return;
+      if (other !== this.sessionId && (await isLiveSessionOpen(other))) {
+        return true;
+      }
     }
+    return false;
+  }
+
+  /** Ends the call and saves its recording, unless a newer session took it over. */
+  private async finishCallIfIdle(closedAt: number) {
+    const {ticket} = this;
+    if (await this.anotherSessionOpen()) return;
     if (!(await claimCallEnd(ticket.callId))) return;
+    const sessions = await liveSessionsForCall(ticket.callId);
 
     const wallSeconds = Math.max(
       0,
-      Math.round((this.now() - this.startedAt) / 1000),
+      Math.round((closedAt - this.startedAt) / 1000),
     );
-    await endVoiceCall(ticket.userId, ticket.callId, {
-      ...(ticket.memoryId ? {memory_id: ticket.memoryId} : {}),
-      duration_seconds: wallSeconds,
-    });
+    try {
+      await endVoiceCall(ticket.userId, ticket.callId, {
+        ...(ticket.memoryId ? {memory_id: ticket.memoryId} : {}),
+        duration_seconds: wallSeconds,
+      });
+    } catch (error) {
+      logger.error(
+        {err: error, callId: ticket.callId},
+        'GPT-Live call end failed; a later close can retry it',
+      );
+      await releaseCallEnd(ticket.callId);
+    }
     if (ticket.record) await this.saveRecording(sessions, wallSeconds);
   }
 

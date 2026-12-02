@@ -207,3 +207,12 @@ export async function claimCallEnd(callId: string): Promise<boolean> {
   memorySet(endedKey(callId), '1');
   return true;
 }
+
+/** Gives the end back when the end work failed, so a later close can retry it. */
+export async function releaseCallEnd(callId: string): Promise<void> {
+  if (redisReady()) {
+    await client.del(endedKey(callId));
+    return;
+  }
+  memory.values.delete(endedKey(callId));
+}
