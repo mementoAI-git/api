@@ -981,6 +981,92 @@ const aiDocs = {
       },
     },
   },
+  '/ai/voice/calls/{sessionId}': {
+    get: {
+      tags: ['AI'],
+      summary: 'Voice Call Status',
+      description:
+        'Whether a voice call has ended and the Story memory made from its recording, so an app that lost its connection can find out how the call finished.',
+      security: [{bearerAuth: []}],
+      parameters: [
+        {
+          name: 'sessionId',
+          in: 'path',
+          required: true,
+          schema: {type: 'string', maxLength: 128},
+        },
+      ],
+      responses: {
+        200: {
+          description: 'Call status',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'object',
+                    properties: {
+                      ended: {type: 'boolean'},
+                      story_memory_id: {type: 'string', nullable: true},
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  '/ai/voice/openai/sessions': {
+    post: {
+      tags: ['AI'],
+      summary: 'Start OpenAI GPT-Live Session',
+      description:
+        'Exchange a WebRTC SDP offer and the session_ticket from GET /ai/ephemeral-token for the SDP answer of a new GPT-Live session. The server attaches to the session to run tools, save turns and count minutes.',
+      security: [{bearerAuth: []}],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['sdp', 'session_ticket'],
+              properties: {
+                sdp: {type: 'string', maxLength: 20000},
+                session_ticket: {type: 'string'},
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        201: {
+          description: 'Session created',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'object',
+                    properties: {
+                      sdp: {type: 'string'},
+                      session_id: {type: 'string'},
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        402: {description: 'Voice mode requires Pro or free minutes left'},
+        403: {description: 'Ticket invalid or expired (voice_ticket_invalid)'},
+        502: {description: 'OpenAI unavailable (voice_provider_unavailable)'},
+      },
+    },
+  },
   '/ai/voice/calls/{sessionId}/summary': {
     post: {
       tags: ['AI'],

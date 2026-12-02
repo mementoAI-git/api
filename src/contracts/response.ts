@@ -37,7 +37,9 @@ export type ErrorCode =
   | 'internal_error'
   | 'request_failed'
   | 'storage_quota_exceeded'
-  | 'storage_reservation_inactive';
+  | 'storage_reservation_inactive'
+  | 'voice_ticket_invalid'
+  | 'voice_provider_unavailable';
 
 export type ApiError = {
   status: number;

@@ -106,3 +106,37 @@ export async function recordVoiceTurns(
     },
   };
 }
+
+/**
+ * The last turns of a call, oldest first, for seeding a new GPT-Live session
+ * after a lost connection. Empty for a call that has no saved turns yet.
+ */
+export async function recentVoiceTurns(
+  userId: string,
+  callId: string,
+  memoryId: string | null,
+  limit = 40,
+): Promise<{role: 'user' | 'assistant'; text: string}[]> {
+  const memory = memoryId
+    ? {_id: memoryId}
+    : await Memory.findOne({user: userId, session_id: callId})
+        .select('_id')
+        .lean();
+  if (!memory) return [];
+  const rows = await Message.find({
+    user: userId,
+    memory: String(memory._id),
+    voice_session_id: callId,
+  })
+    .sort({voice_turn_index: -1})
+    .limit(limit)
+    .select('role text')
+    .lean();
+  return rows
+    .reverse()
+    .filter(row => typeof row.text === 'string' && row.text.trim())
+    .map(row => ({
+      role: row.role === 'user' ? ('user' as const) : ('assistant' as const),
+      text: String(row.text),
+    }));
+}

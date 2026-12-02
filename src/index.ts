@@ -19,6 +19,10 @@ async function bootstrap(): Promise<void> {
     await databaseModule.connectMongodb();
     await redisModule.default.connect();
     await queuesModule.initializeScheduler();
+    const {reattachOpenLiveSessions} = await import(
+      './module/api/ai/voice/openai-session'
+    );
+    await reattachOpenLiveSessions();
 
     // Route modules create Redis-backed rate limiters during import. Import the
     // application only after Redis is ready so those stores never receive

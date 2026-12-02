@@ -29,6 +29,8 @@ import {validTimeZone} from './voice/local-time';
 import {UnknownVoiceToolError, runVoiceServerTool} from './voice/server-tools';
 import {parseVoiceClientCapabilities} from './live-session-config';
 import {chooseVoiceProvider} from './voice/provider';
+import {startOpenAiLiveSession} from './voice/openai-session';
+import VoiceCall from '../../database/model/voice-call';
 import {signVoiceSessionTicket} from './voice/session-ticket';
 import {VOICE_PROVIDER_DEFAULT} from '../../../utils/config';
 import {
@@ -478,6 +480,50 @@ export async function saveVoiceCallRecording(
       req.body,
     );
     return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** Whether a call has ended and the Story made from its recording, for an app that lost the connection. */
+export async function getVoiceCallStatus(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const call = await VoiceCall.findOne({
+      user: req.auth.id,
+      session_id: String(req.params.sessionId),
+    }).lean();
+    return responsHandler(res, StatusCodes.OK, 'Voice call status', {
+      ended: Boolean(call?.ended_at),
+      story_memory_id: call?.story_memory ? String(call.story_memory) : null,
+    });
+  } catch (error) {
+    next(error);
+  }
+}
+
+/** Opens a GPT-Live session from the device's WebRTC offer. */
+export async function createOpenAiVoiceSession(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    await assertAccess(req.auth.id, 'voice_mode');
+    const data = await startOpenAiLiveSession(
+      req.auth.id,
+      req.body,
+      digitalMindNameFromHeader(req.get('x-memento-mind-name')),
+    );
+    return responsHandler(
+      res,
+      StatusCodes.CREATED,
+      'Voice session created',
+      data,
+    );
   } catch (error) {
     next(error);
   }
