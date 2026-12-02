@@ -210,6 +210,17 @@ export const voiceCallEndSchema = z.object({
   }),
 });
 
+export const voiceOpenAiSessionSchema = z.object({
+  body: z.strictObject({
+    sdp: z.string().min(1).max(20_000),
+    session_ticket: z.string().min(1).max(8_000),
+  }),
+});
+
+export const voiceCallStatusSchema = z.object({
+  params: voiceCallParamsSchema,
+});
+
 export const voiceCallSummarySchema = z.object({
   params: voiceCallParamsSchema,
 });

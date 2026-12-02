@@ -634,6 +634,22 @@ const aiDocs = {
           description:
             "The device's IANA time zone, so Memento knows the host's local date and time. Invalid values are ignored.",
         },
+        {
+          name: 'call_id',
+          in: 'query',
+          required: false,
+          schema: {type: 'string', maxLength: 100},
+          description:
+            "The client's id for this call. Required when the server answers with OpenAI (capability openai_live, server default openai); ignored otherwise.",
+        },
+        {
+          name: 'record',
+          in: 'query',
+          required: false,
+          schema: {type: 'string', enum: ['0', '1']},
+          description:
+            "'1' when the call is being recorded. Carried in the session ticket for OpenAI calls.",
+        },
       ],
       responses: {
         200: {
@@ -647,7 +663,31 @@ const aiDocs = {
                   data: {
                     type: 'object',
                     properties: {
-                      token: {type: 'string'},
+                      provider: {
+                        type: 'string',
+                        enum: ['gemini', 'openai'],
+                        description:
+                          'Who runs the call. openai only when the server default is openai and the client sent openai_live.',
+                      },
+                      token: {
+                        type: 'string',
+                        description:
+                          'Gemini calls only. OpenAI calls have no token.',
+                      },
+                      session_ticket: {
+                        type: 'string',
+                        description:
+                          'OpenAI calls only. Signed ticket (valid 10 minutes) the app hands back unchanged when it opens the call.',
+                      },
+                      call_ticket: {
+                        type: 'string',
+                        description: 'Identifies the call across reconnects.',
+                      },
+                      call_seconds_left: {
+                        type: 'integer',
+                        description:
+                          'Seconds left on the call when a limit applies.',
+                      },
                       expiresAt: {type: 'string', format: 'date-time'},
                       voice: {type: 'object'},
                       live: {type: 'object'},
@@ -938,6 +978,92 @@ const aiDocs = {
         },
         404: {description: 'Memory not found'},
         422: {description: 'Invalid payload'},
+      },
+    },
+  },
+  '/ai/voice/calls/{sessionId}': {
+    get: {
+      tags: ['AI'],
+      summary: 'Voice Call Status',
+      description:
+        'Whether a voice call has ended and the Story memory made from its recording, so an app that lost its connection can find out how the call finished.',
+      security: [{bearerAuth: []}],
+      parameters: [
+        {
+          name: 'sessionId',
+          in: 'path',
+          required: true,
+          schema: {type: 'string', maxLength: 128},
+        },
+      ],
+      responses: {
+        200: {
+          description: 'Call status',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'object',
+                    properties: {
+                      ended: {type: 'boolean'},
+                      story_memory_id: {type: 'string', nullable: true},
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+  },
+  '/ai/voice/openai/sessions': {
+    post: {
+      tags: ['AI'],
+      summary: 'Start OpenAI GPT-Live Session',
+      description:
+        'Exchange a WebRTC SDP offer and the session_ticket from GET /ai/ephemeral-token for the SDP answer of a new GPT-Live session. The server attaches to the session to run tools, save turns and count minutes.',
+      security: [{bearerAuth: []}],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              required: ['sdp', 'session_ticket'],
+              properties: {
+                sdp: {type: 'string', maxLength: 20000},
+                session_ticket: {type: 'string'},
+              },
+            },
+          },
+        },
+      },
+      responses: {
+        201: {
+          description: 'Session created',
+          content: {
+            'application/json': {
+              schema: {
+                type: 'object',
+                properties: {
+                  data: {
+                    type: 'object',
+                    properties: {
+                      sdp: {type: 'string'},
+                      session_id: {type: 'string'},
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+        402: {description: 'Voice mode requires Pro or free minutes left'},
+        403: {description: 'Ticket invalid or expired (voice_ticket_invalid)'},
+        502: {description: 'OpenAI unavailable (voice_provider_unavailable)'},
       },
     },
   },

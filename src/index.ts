@@ -19,6 +19,19 @@ async function bootstrap(): Promise<void> {
     await databaseModule.connectMongodb();
     await redisModule.default.connect();
     await queuesModule.initializeScheduler();
+    // GPT-Live calls survive a restart only when OpenAI is the voice default;
+    // otherwise nothing is loaded. A failure here never stops the API booting.
+    try {
+      const {VOICE_PROVIDER_DEFAULT} = await import('./utils/config');
+      if (VOICE_PROVIDER_DEFAULT === 'openai') {
+        const {reattachOpenLiveSessions} = await import(
+          './module/api/ai/voice/openai-session'
+        );
+        await reattachOpenLiveSessions();
+      }
+    } catch (error) {
+      logger.error({err: error}, 'voice.openai.reattach_failed');
+    }
 
     // Route modules create Redis-backed rate limiters during import. Import the
     // application only after Redis is ready so those stores never receive
