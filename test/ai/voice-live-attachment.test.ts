@@ -1,0 +1,532 @@
+import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+
+vi.mock('../../src/module/api/ai/voice/server-tools', () => ({
+  runVoiceServerTool: vi.fn(),
+}));
+vi.mock('../../src/module/api/ai/voice/memory-search', () => ({
+  searchMemoriesForVoice: vi.fn(),
+}));
+vi.mock('../../src/module/api/ai/voice/turns', () => ({
+  recordVoiceTurns: vi.fn(),
+}));
+vi.mock('../../src/module/api/billing/voice-allowance', () => ({
+  recordVoiceCallSeconds: vi.fn(),
+}));
+vi.mock('../../src/module/api/ai/voice/calls', () => ({
+  endVoiceCall: vi.fn(),
+  saveVoiceCallRecording: vi.fn(),
+}));
+vi.mock('../../src/services/openai-live', () => ({
+  downloadLiveRecording: vi.fn(),
+}));
+vi.mock('../../src/module/api/file/service', () => ({
+  persistUploadedFiles: vi.fn(),
+}));
+
+import {
+  LiveCallAttachment,
+  type SocketLike,
+} from '../../src/module/api/ai/voice/live-attachment';
+import {runVoiceServerTool} from '../../src/module/api/ai/voice/server-tools';
+import {searchMemoriesForVoice} from '../../src/module/api/ai/voice/memory-search';
+import {recordVoiceTurns} from '../../src/module/api/ai/voice/turns';
+import {recordVoiceCallSeconds} from '../../src/module/api/billing/voice-allowance';
+import {
+  endVoiceCall,
+  saveVoiceCallRecording,
+} from '../../src/module/api/ai/voice/calls';
+import {downloadLiveRecording} from '../../src/services/openai-live';
+import {persistUploadedFiles} from '../../src/module/api/file/service';
+import {issueCallTicket} from '../../src/module/api/ai/voice/call-limit';
+import type {VoiceSessionTicket} from '../../src/module/api/ai/voice/session-ticket';
+import {
+  CALL_ENDING_SOON_PROMPT,
+  CALL_TIME_UP_PROMPT,
+} from '../../src/module/api/ai/voice/call-limit-prompts';
+import {readWav} from '../../src/module/api/ai/voice/wav-join';
+
+const USER_ID = '64b7f0c2a1b2c3d4e5f60718';
+let seq = 0;
+
+class FakeSocket implements SocketLike {
+  sent: Array<Record<string, any>> = [];
+  closed = false;
+  private handlers: Record<string, Array<(...args: any[]) => void>> = {};
+
+  on(event: string, listener: (...args: any[]) => void) {
+    (this.handlers[event] ??= []).push(listener);
+  }
+
+  send(data: string) {
+    this.sent.push(JSON.parse(data));
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(event: string, ...args: unknown[]) {
+    for (const handler of this.handlers[event] ?? []) handler(...args);
+  }
+
+  event(payload: Record<string, unknown>) {
+    this.emit('message', Buffer.from(JSON.stringify(payload)));
+  }
+}
+
+function makeTicket(
+  over: Partial<VoiceSessionTicket> = {},
+): VoiceSessionTicket {
+  seq += 1;
+  return {
+    userId: USER_ID,
+    callId: `client-call-${seq}`,
+    memoryId: null,
+    capabilities: {
+      memoryTool: true,
+      callActions: true,
+      serverTools: true,
+      screenControl: true,
+      screenFields: true,
+    },
+    callTicket: issueCallTicket(USER_ID, Date.now()),
+    timeZone: 'UTC',
+    record: false,
+    deviceModel: null,
+    callSecondsLeft: null,
+    issuedAt: Date.now(),
+    ...over,
+  };
+}
+
+async function attach(ticket: VoiceSessionTicket, sessionId = `sess-${++seq}`) {
+  const socket = new FakeSocket();
+  const connect = vi.fn(() => socket);
+  const attachment = new LiveCallAttachment({sessionId, ticket, connect});
+  await attachment.start();
+  socket.emit('open');
+  return {attachment, socket, connect, sessionId};
+}
+
+function functionCall(
+  eventId: string,
+  callId: string,
+  name: string,
+  args = {},
+) {
+  return {
+    type: 'response.event',
+    event_id: eventId,
+    event: {
+      type: 'response.output_item.done',
+      item: {
+        type: 'function_call',
+        call_id: callId,
+        name,
+        arguments: JSON.stringify(args),
+      },
+    },
+  };
+}
+
+function toolOutputs(socket: FakeSocket) {
+  return socket.sent.filter(
+    m =>
+      m.type === 'response.item.create' &&
+      m.item?.type === 'function_call_output',
+  );
+}
+
+function wav(samples: number[]): Buffer {
+  const data = Buffer.alloc(samples.length * 2);
+  samples.forEach((s, i) => data.writeInt16LE(s, i * 2));
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'ascii');
+  header.writeUInt32LE(36 + data.length, 4);
+  header.write('WAVE', 8, 'ascii');
+  header.write('fmt ', 12, 'ascii');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(4, 24); // 4 Hz mono: 4 samples = 1 second
+  header.writeUInt32LE(8, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'ascii');
+  header.writeUInt32LE(data.length, 40);
+  return Buffer.concat([header, data]);
+}
+
+describe('LiveCallAttachment', () => {
+  beforeEach(() => {
+    vi.mocked(recordVoiceTurns).mockResolvedValue(undefined as never);
+    vi.mocked(recordVoiceCallSeconds).mockResolvedValue(undefined);
+    vi.mocked(endVoiceCall).mockResolvedValue(undefined as never);
+    vi.mocked(saveVoiceCallRecording).mockResolvedValue(undefined as never);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('connects to the attach URL with the server key', async () => {
+    const {connect, sessionId} = await attach(makeTicket());
+    expect(connect).toHaveBeenCalledWith(
+      `wss://api.openai.com/v1/live/sessions/${sessionId}/attach`,
+      expect.objectContaining({
+        Authorization: expect.stringMatching(/^Bearer /),
+      }),
+    );
+  });
+
+  it('runs a server tool once when the same function call arrives twice', async () => {
+    vi.mocked(runVoiceServerTool).mockResolvedValue({
+      result: 'Saved.',
+      effects: [],
+    });
+    const ticket = makeTicket();
+    const {attachment, socket} = await attach(ticket);
+
+    const event = functionCall('evt-1', 'fc-1', 'update_profile', {
+      name: 'Ada',
+    });
+    socket.event(event);
+    socket.event(event);
+    await attachment.settled();
+
+    expect(runVoiceServerTool).toHaveBeenCalledTimes(1);
+    expect(runVoiceServerTool).toHaveBeenCalledWith(
+      USER_ID,
+      'update_profile',
+      {name: 'Ada'},
+      {callId: 'fc-1', sessionId: ticket.callId},
+    );
+    const outputs = toolOutputs(socket);
+    expect(outputs).toHaveLength(1);
+    expect(outputs[0].item.call_id).toBe('fc-1');
+    expect(JSON.parse(outputs[0].item.output)).toEqual({
+      text: 'Saved.',
+      effects: [],
+    });
+    const index = socket.sent.indexOf(outputs[0]);
+    expect(socket.sent[index + 1]).toEqual({type: 'response.create'});
+  });
+
+  it('runs a server tool once when re-sent with a new event_id but the same call_id', async () => {
+    // runVoiceServerTool claims each call_id; a repeat returns the first outcome.
+    const claimed = new Map<string, {result: string; effects: []}>();
+    let runs = 0;
+    vi.mocked(runVoiceServerTool).mockImplementation(
+      async (_user, _name, _args, options) => {
+        const id = String(options?.callId);
+        const first = claimed.get(id);
+        if (first) return first;
+        runs += 1;
+        const outcome = {result: `Run ${runs}`, effects: [] as []};
+        claimed.set(id, outcome);
+        return outcome;
+      },
+    );
+    const {attachment, socket} = await attach(makeTicket());
+
+    socket.event(functionCall('evt-a', 'fc-same', 'update_profile'));
+    await attachment.settled();
+    socket.event(functionCall('evt-b', 'fc-same', 'update_profile'));
+    await attachment.settled();
+
+    expect(runs).toBe(1);
+    for (const call of vi.mocked(runVoiceServerTool).mock.calls) {
+      expect(call[3]).toMatchObject({callId: 'fc-same'});
+    }
+    const outputs = toolOutputs(socket).map(
+      o => JSON.parse(o.item.output).text,
+    );
+    expect(outputs).toEqual(['Run 1', 'Run 1']);
+  });
+
+  it('ignores device tools', async () => {
+    const {attachment, socket} = await attach(makeTicket());
+    socket.event(functionCall('evt-d', 'fc-d', 'end_call'));
+    socket.event(
+      functionCall('evt-e', 'fc-e', 'open_screen', {screen: 'stories'}),
+    );
+    await attachment.settled();
+
+    expect(runVoiceServerTool).not.toHaveBeenCalled();
+    expect(searchMemoriesForVoice).not.toHaveBeenCalled();
+    expect(socket.sent).toEqual([]);
+  });
+
+  it('answers search_memories from the memory search', async () => {
+    vi.mocked(searchMemoriesForVoice).mockResolvedValue('- A trip to Lagos');
+    const ticket = makeTicket();
+    const {attachment, socket} = await attach(ticket);
+    socket.event(
+      functionCall('evt-s', 'fc-s', 'search_memories', {
+        query: 'Lagos',
+        also: ['trip'],
+      }),
+    );
+    await attachment.settled();
+
+    expect(searchMemoriesForVoice).toHaveBeenCalledWith(USER_ID, 'Lagos', {
+      also: ['trip'],
+    });
+    expect(runVoiceServerTool).not.toHaveBeenCalled();
+    expect(JSON.parse(toolOutputs(socket)[0].item.output)).toEqual({
+      text: '- A trip to Lagos',
+      effects: [],
+    });
+  });
+
+  it('sends a tool error back as the output', async () => {
+    vi.mocked(runVoiceServerTool).mockRejectedValue(
+      new Error('Story not found'),
+    );
+    const {attachment, socket} = await attach(makeTicket());
+    socket.event(functionCall('evt-x', 'fc-x', 'open_story', {id: 'nope'}));
+    await attachment.settled();
+
+    const outputs = toolOutputs(socket);
+    expect(outputs).toHaveLength(1);
+    expect(JSON.parse(outputs[0].item.output)).toEqual({
+      error: 'Story not found',
+    });
+    expect(socket.sent.at(-1)).toEqual({type: 'response.create'});
+  });
+
+  it('saves turns under the client call id', async () => {
+    const ticket = makeTicket();
+    const {attachment, socket} = await attach(ticket);
+
+    socket.event({
+      type: 'session.input_transcript.delta',
+      event_id: 't1',
+      delta: 'Hello ',
+      start_ms: 0,
+      end_ms: 400,
+    });
+    socket.event({
+      type: 'session.input_transcript.delta',
+      event_id: 't2',
+      delta: 'there',
+      start_ms: 450,
+      end_ms: 800,
+    });
+    socket.event({
+      type: 'session.output_transcript.delta',
+      event_id: 't3',
+      delta: 'Hi Ada.',
+      start_ms: 1000,
+      end_ms: 1800,
+    });
+    await attachment.settled();
+
+    expect(recordVoiceTurns).toHaveBeenCalledWith(USER_ID, {
+      session_id: ticket.callId,
+      turns: [{index: 0, role: 'user', text: 'Hello there'}],
+    });
+
+    socket.event({
+      type: 'session.closed',
+      event_id: 'c1',
+      usage: {seconds: 12},
+    });
+    await attachment.settled();
+
+    expect(recordVoiceTurns).toHaveBeenLastCalledWith(USER_ID, {
+      session_id: ticket.callId,
+      turns: [{index: 1, role: 'ai', text: 'Hi Ada.'}],
+    });
+  });
+
+  it('continues turn numbering in the next session of the same call', async () => {
+    const ticket = makeTicket();
+    const first = await attach(ticket);
+    first.socket.event({
+      type: 'session.input_transcript.delta',
+      event_id: 'n1',
+      delta: 'One',
+      start_ms: 0,
+      end_ms: 100,
+    });
+    first.socket.event({type: 'session.closed', event_id: 'n2'});
+    await first.attachment.settled();
+
+    const second = await attach(ticket);
+    second.socket.event({
+      type: 'session.output_transcript.delta',
+      event_id: 'n3',
+      delta: 'Two',
+      start_ms: 0,
+      end_ms: 100,
+    });
+    second.socket.event({type: 'session.closed', event_id: 'n4'});
+    await second.attachment.settled();
+
+    expect(vi.mocked(recordVoiceTurns).mock.calls.map(c => c[1].turns)).toEqual(
+      [
+        [{index: 0, role: 'user', text: 'One'}],
+        [{index: 1, role: 'ai', text: 'Two'}],
+      ],
+    );
+  });
+
+  it('records wall-clock seconds on start, each minute and on close', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const startedAt = Date.now() - 30_000;
+    const ticket = makeTicket({
+      callTicket: issueCallTicket(USER_ID, startedAt),
+    });
+    const {attachment, socket} = await attach(ticket);
+    await attachment.settled();
+    expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(1);
+    expect(recordVoiceCallSeconds).toHaveBeenLastCalledWith(
+      USER_ID,
+      startedAt,
+      {
+        now: Date.now(),
+        timeZone: 'UTC',
+        connected: true,
+      },
+    );
+
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(2);
+
+    socket.event({
+      type: 'session.closed',
+      event_id: 'm1',
+      usage: {seconds: 80},
+    });
+    await attachment.settled();
+    expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(3);
+    expect(endVoiceCall).toHaveBeenCalledWith(USER_ID, ticket.callId, {
+      memory_id: undefined,
+      duration_seconds: 90,
+    });
+
+    // No more check-ins once the session has closed.
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(3);
+  });
+
+  it('sends ending-soon and time-up from the original call start', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const ticket = makeTicket({
+      callTicket: issueCallTicket(USER_ID, Date.now() - 100_000),
+      callSecondsLeft: 200,
+    });
+    const {socket} = await attach(ticket);
+    const appended = () =>
+      socket.sent
+        .filter(m => m.type === 'session.instructions.append')
+        .map(m => m.instructions);
+
+    // Ending soon at 140 s into the call, 40 s after attach.
+    await vi.advanceTimersByTimeAsync(39_000);
+    expect(appended()).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(appended()).toEqual([CALL_ENDING_SOON_PROMPT]);
+
+    // Time up at 200 s into the call, 100 s after attach.
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(appended()).toEqual([CALL_ENDING_SOON_PROMPT]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(appended()).toEqual([CALL_ENDING_SOON_PROMPT, CALL_TIME_UP_PROMPT]);
+
+    // The session closes 15 s after the time-up prompt.
+    await vi.advanceTimersByTimeAsync(14_000);
+    expect(socket.sent.some(m => m.type === 'session.close')).toBe(false);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(socket.sent.filter(m => m.type === 'session.close')).toHaveLength(1);
+  });
+
+  it('ends the call only when the last session for it closes', async () => {
+    const ticket = makeTicket();
+    const first = await attach(ticket);
+    const second = await attach(ticket);
+
+    first.socket.event({type: 'session.closed', event_id: 'x1'});
+    await first.attachment.settled();
+    expect(endVoiceCall).not.toHaveBeenCalled();
+
+    second.socket.event({type: 'session.closed', event_id: 'x2'});
+    await second.attachment.settled();
+    expect(endVoiceCall).toHaveBeenCalledTimes(1);
+    expect(endVoiceCall).toHaveBeenCalledWith(
+      USER_ID,
+      ticket.callId,
+      expect.objectContaining({duration_seconds: expect.any(Number)}),
+    );
+  });
+
+  it('saves one joined recording when the last recorded session closes', async () => {
+    const ticket = makeTicket({record: true});
+    const first = await attach(ticket, 'rec-a');
+    const second = await attach(ticket, 'rec-b');
+    vi.mocked(downloadLiveRecording).mockImplementation(async id =>
+      id === 'rec-a' ? wav([1, 2, 3, 4, 5, 6, 7, 8]) : wav([9, 10, 11, 12]),
+    );
+    vi.mocked(persistUploadedFiles).mockResolvedValue([
+      {_id: 'aaaaaaaaaaaaaaaaaaaaaaaa'},
+    ] as never);
+
+    first.socket.event({
+      type: 'session.input_transcript.delta',
+      event_id: 'r1',
+      delta: 'First part',
+      start_ms: 0,
+      end_ms: 1500,
+    });
+    first.socket.event({type: 'session.closed', event_id: 'r2'});
+    await first.attachment.settled();
+    expect(persistUploadedFiles).not.toHaveBeenCalled();
+
+    second.socket.event({
+      type: 'session.output_transcript.delta',
+      event_id: 'r3',
+      delta: 'Second part',
+      start_ms: 250,
+      end_ms: 750,
+    });
+    second.socket.event({type: 'session.closed', event_id: 'r4'});
+    await second.attachment.settled();
+
+    expect(downloadLiveRecording).toHaveBeenCalledWith('rec-a');
+    expect(downloadLiveRecording).toHaveBeenCalledWith('rec-b');
+    expect(persistUploadedFiles).toHaveBeenCalledTimes(1);
+    const [files, userId] = vi.mocked(persistUploadedFiles).mock.calls[0];
+    expect(userId).toBe(USER_ID);
+    expect(files).toHaveLength(1);
+    expect(files[0].mimetype).toBe('audio/wav');
+    const joined = readWav(files[0].buffer);
+    expect(joined.data.length).toBe(24);
+
+    expect(saveVoiceCallRecording).toHaveBeenCalledWith(
+      USER_ID,
+      ticket.callId,
+      {
+        file_id: 'aaaaaaaaaaaaaaaaaaaaaaaa',
+        duration_seconds: 3,
+        segments: [
+          {start: 0, end: 1.5, text: 'First part', speaker: 'user'},
+          // The second session's audio starts 2 s into the joined file.
+          {start: 2.25, end: 2.75, text: 'Second part', speaker: 'ai'},
+        ],
+      },
+    );
+  });
+
+  it('logs usage seconds without recording them as minutes', async () => {
+    const {attachment, socket} = await attach(makeTicket());
+    await attachment.settled();
+    const before = vi.mocked(recordVoiceCallSeconds).mock.calls.length;
+    socket.event({
+      type: 'session.usage.updated',
+      event_id: 'u1',
+      usage: {seconds: 42},
+    });
+    await attachment.settled();
+    expect(vi.mocked(recordVoiceCallSeconds).mock.calls.length).toBe(before);
+  });
+});
