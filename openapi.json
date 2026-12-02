@@ -814,6 +814,29 @@
               "example": "Africa/Lagos",
               "type": "string"
             }
+          },
+          {
+            "description": "The client's id for this call. Required when the server answers with OpenAI (capability openai_live, server default openai); ignored otherwise.",
+            "in": "query",
+            "name": "call_id",
+            "required": false,
+            "schema": {
+              "maxLength": 100,
+              "type": "string"
+            }
+          },
+          {
+            "description": "'1' when the call is being recorded. Carried in the session ticket for OpenAI calls.",
+            "in": "query",
+            "name": "record",
+            "required": false,
+            "schema": {
+              "enum": [
+                "0",
+                "1"
+              ],
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -824,6 +847,14 @@
                   "properties": {
                     "data": {
                       "properties": {
+                        "call_seconds_left": {
+                          "description": "Seconds left on the call when a limit applies.",
+                          "type": "integer"
+                        },
+                        "call_ticket": {
+                          "description": "Identifies the call across reconnects.",
+                          "type": "string"
+                        },
                         "expiresAt": {
                           "format": "date-time",
                           "type": "string"
@@ -842,6 +873,14 @@
                         "promptVersion": {
                           "type": "string"
                         },
+                        "provider": {
+                          "description": "Who runs the call. openai only when the server default is openai and the client sent openai_live.",
+                          "enum": [
+                            "gemini",
+                            "openai"
+                          ],
+                          "type": "string"
+                        },
                         "serverTools": {
                           "description": "Tools the app forwards to POST /ai/voice/tools/{name}. Empty unless the server_tools capability was sent.",
                           "items": {
@@ -849,10 +888,15 @@
                           },
                           "type": "array"
                         },
+                        "session_ticket": {
+                          "description": "OpenAI calls only. Signed ticket (valid 10 minutes) the app hands back unchanged when it opens the call.",
+                          "type": "string"
+                        },
                         "speakerFullDuplex": {
                           "type": "boolean"
                         },
                         "token": {
+                          "description": "Gemini calls only. OpenAI calls have no token.",
                           "type": "string"
                         },
                         "tools": {
@@ -1728,6 +1772,57 @@
         ]
       }
     },
+    "/ai/voice/calls/{sessionId}": {
+      "get": {
+        "description": "Whether a voice call has ended and the Story memory made from its recording, so an app that lost its connection can find out how the call finished.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "sessionId",
+            "required": true,
+            "schema": {
+              "maxLength": 128,
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "ended": {
+                          "type": "boolean"
+                        },
+                        "story_memory_id": {
+                          "nullable": true,
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Call status"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Voice Call Status",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
     "/ai/voice/calls/{sessionId}/end": {
       "post": {
         "description": "Record that a voice call ended. Saves the real call duration on the call and its messages, then cleans the call's transcript in the background: misheard Host lines are fixed, and non-English or unintelligible ones become `[unclear]`. Originals are kept in `raw_text`. Insights are queued from the cleaned text. Call once on hang-up, after the final turns are recorded. Idempotent.",
@@ -1966,6 +2061,77 @@
           }
         ],
         "summary": "Voice Memory Search",
+        "tags": [
+          "AI"
+        ]
+      }
+    },
+    "/ai/voice/openai/sessions": {
+      "post": {
+        "description": "Exchange a WebRTC SDP offer and the session_ticket from GET /ai/ephemeral-token for the SDP answer of a new GPT-Live session. The server attaches to the session to run tools, save turns and count minutes.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "sdp": {
+                    "maxLength": 20000,
+                    "type": "string"
+                  },
+                  "session_ticket": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "sdp",
+                  "session_ticket"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "properties": {
+                    "data": {
+                      "properties": {
+                        "sdp": {
+                          "type": "string"
+                        },
+                        "session_id": {
+                          "type": "string"
+                        }
+                      },
+                      "type": "object"
+                    }
+                  },
+                  "type": "object"
+                }
+              }
+            },
+            "description": "Session created"
+          },
+          "402": {
+            "description": "Voice mode requires Pro or free minutes left"
+          },
+          "403": {
+            "description": "Ticket invalid or expired (voice_ticket_invalid)"
+          },
+          "502": {
+            "description": "OpenAI unavailable (voice_provider_unavailable)"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Start OpenAI GPT-Live Session",
         "tags": [
           "AI"
         ]
