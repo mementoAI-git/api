@@ -62,7 +62,8 @@ type LiveEvent = {
 const ATTACH_BASE = 'wss://api.openai.com/v1/live/sessions';
 const SEEN_EVENT_LIMIT = 500;
 const USAGE_INTERVAL_MS = 60_000;
-const ENDING_SOON_LEAD_MS = 60_000;
+/** Matches the mobile app's CALL_LIMIT_WARNING_MS; the prompt says "two minutes". */
+const ENDING_SOON_LEAD_MS = 2 * 60_000;
 const CLOSE_AFTER_TIME_UP_MS = 15_000;
 const DEFAULT_TURN_GAP_MS = 1_200;
 
@@ -242,9 +243,10 @@ export class LiveCallAttachment {
   private scheduleCallLimit() {
     const left = this.ticket.callSecondsLeft;
     if (left === null || left === undefined) return;
-    // The ticket does not say why the call is limited, so the per-call wording is used.
-    const prompts = callLimitPrompts('call');
-    const endAt = this.startedAt + left * 1000;
+    const prompts = callLimitPrompts(this.ticket.callLimitReason ?? 'call');
+    // The seconds left were counted when this ticket was issued; each reconnect
+    // gets a fresh ticket, so the end is measured from the ticket, not the call start.
+    const endAt = this.ticket.issuedAt + left * 1000;
     const warnAt = endAt - ENDING_SOON_LEAD_MS;
     const now = this.now();
     if (warnAt > now) {

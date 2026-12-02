@@ -16,6 +16,8 @@ export type VoiceSessionTicket = {
   record: boolean;
   deviceModel: string | null;
   callSecondsLeft: number | null;
+  /** What ends the call when callSecondsLeft is set; null on tickets issued before this field. */
+  callLimitReason: 'call' | 'free_monthly' | null;
   issuedAt: number;
 };
 
@@ -61,6 +63,13 @@ export function readVoiceSessionTicket(
       Buffer.from(payload, 'base64url').toString('utf8'),
     ) as VoiceSessionTicket;
     if (!data || typeof data !== 'object') return null;
+    // Tickets issued before callLimitReason existed carry none.
+    if (
+      data.callLimitReason !== 'call' &&
+      data.callLimitReason !== 'free_monthly'
+    ) {
+      data.callLimitReason = null;
+    }
     if (data.userId !== userId) return null;
     if (
       !Number.isFinite(data.issuedAt) ||

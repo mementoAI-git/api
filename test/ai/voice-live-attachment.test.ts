@@ -42,6 +42,8 @@ import type {VoiceSessionTicket} from '../../src/module/api/ai/voice/session-tic
 import {
   CALL_ENDING_SOON_PROMPT,
   CALL_TIME_UP_PROMPT,
+  FREE_MINUTES_ENDING_SOON_PROMPT,
+  FREE_MINUTES_UP_PROMPT,
 } from '../../src/module/api/ai/voice/call-limit-prompts';
 import {readWav} from '../../src/module/api/ai/voice/wav-join';
 
@@ -94,6 +96,7 @@ function makeTicket(
     record: false,
     deviceModel: null,
     callSecondsLeft: null,
+    callLimitReason: null,
     issuedAt: Date.now(),
     ...over,
   };
@@ -410,35 +413,81 @@ describe('LiveCallAttachment', () => {
     expect(recordVoiceCallSeconds).toHaveBeenCalledTimes(3);
   });
 
-  it('sends ending-soon and time-up from the original call start', async () => {
+  function appendedPrompts(socket: FakeSocket) {
+    return socket.sent
+      .filter(m => m.type === 'session.instructions.append')
+      .map(m => m.instructions);
+  }
+
+  it('sends ending-soon and time-up from the ticket, not the original call start', async () => {
     vi.useFakeTimers({now: 1_700_000_000_000});
+    // A later session of the same call: the call started 100 s ago, and this
+    // reconnect's ticket was issued 10 s ago with 200 s left at that moment.
     const ticket = makeTicket({
       callTicket: issueCallTicket(USER_ID, Date.now() - 100_000),
+      issuedAt: Date.now() - 10_000,
       callSecondsLeft: 200,
     });
     const {socket} = await attach(ticket);
-    const appended = () =>
-      socket.sent
-        .filter(m => m.type === 'session.instructions.append')
-        .map(m => m.instructions);
 
-    // Ending soon at 140 s into the call, 40 s after attach.
-    await vi.advanceTimersByTimeAsync(39_000);
-    expect(appended()).toEqual([]);
-    await vi.advanceTimersByTimeAsync(1_000);
-    expect(appended()).toEqual([CALL_ENDING_SOON_PROMPT]);
+    // Counting from the call start would end at +100 s; the ticket says +190 s.
+    // The warning comes two minutes earlier, at +70 s.
+    await vi.advanceTimersByTimeAsync(100_000);
+    expect(appendedPrompts(socket)).toEqual([CALL_ENDING_SOON_PROMPT]);
+    expect(socket.sent.some(m => m.type === 'session.close')).toBe(false);
 
-    // Time up at 200 s into the call, 100 s after attach.
-    await vi.advanceTimersByTimeAsync(59_000);
-    expect(appended()).toEqual([CALL_ENDING_SOON_PROMPT]);
+    // Time up at issuedAt + 200 s, 190 s after attach.
+    await vi.advanceTimersByTimeAsync(89_000);
+    expect(appendedPrompts(socket)).toEqual([CALL_ENDING_SOON_PROMPT]);
     await vi.advanceTimersByTimeAsync(1_000);
-    expect(appended()).toEqual([CALL_ENDING_SOON_PROMPT, CALL_TIME_UP_PROMPT]);
+    expect(appendedPrompts(socket)).toEqual([
+      CALL_ENDING_SOON_PROMPT,
+      CALL_TIME_UP_PROMPT,
+    ]);
 
     // The session closes 15 s after the time-up prompt.
     await vi.advanceTimersByTimeAsync(14_000);
     expect(socket.sent.some(m => m.type === 'session.close')).toBe(false);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(socket.sent.filter(m => m.type === 'session.close')).toHaveLength(1);
+  });
+
+  it('warns two minutes before the end', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const ticket = makeTicket({
+      issuedAt: Date.now() - 10_000,
+      callSecondsLeft: 200,
+    });
+    const {socket} = await attach(ticket);
+
+    // End at issuedAt + 200 s = attach + 190 s; warning at attach + 70 s.
+    await vi.advanceTimersByTimeAsync(69_000);
+    expect(appendedPrompts(socket)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(appendedPrompts(socket)).toEqual([CALL_ENDING_SOON_PROMPT]);
+  });
+
+  it('skips the warning when under two minutes are left', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const {socket} = await attach(makeTicket({callSecondsLeft: 90}));
+
+    await vi.advanceTimersByTimeAsync(89_000);
+    expect(appendedPrompts(socket)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(appendedPrompts(socket)).toEqual([CALL_TIME_UP_PROMPT]);
+  });
+
+  it('sends the free-minutes prompts for a free_monthly limit', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const {socket} = await attach(
+      makeTicket({callSecondsLeft: 300, callLimitReason: 'free_monthly'}),
+    );
+
+    await vi.advanceTimersByTimeAsync(300_000);
+    expect(appendedPrompts(socket)).toEqual([
+      FREE_MINUTES_ENDING_SOON_PROMPT,
+      FREE_MINUTES_UP_PROMPT,
+    ]);
   });
 
   it('ends the call only when the last session for it closes', async () => {

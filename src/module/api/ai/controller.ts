@@ -349,6 +349,10 @@ export async function getEphemeralToken(
         'call_seconds_left' in withCallTime
           ? withCallTime.call_seconds_left
           : null,
+      callLimitReason:
+        'call_limit_reason' in withCallTime
+          ? withCallTime.call_limit_reason
+          : null,
     });
     return responsHandler(res, StatusCodes.OK, message, {
       ...withCallTime,

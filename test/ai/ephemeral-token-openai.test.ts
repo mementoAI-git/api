@@ -94,8 +94,33 @@ describe('GET /ai/ephemeral-token provider choice', () => {
       memoryId: null,
       callTicket: data.call_ticket,
       callSecondsLeft: null,
+      callLimitReason: null,
       capabilities: {memoryTool: true, serverTools: true},
     });
+  });
+
+  it('signs the call limit and its reason into the session ticket', async () => {
+    config.providerDefault = 'openai';
+    const previous = process.env.VOICE_MAX_CALL_MINUTES;
+    process.env.VOICE_MAX_CALL_MINUTES = '30';
+    try {
+      const {res, user} = await ask({
+        capabilities: 'openai_live',
+        call_id: 'call-limited',
+      });
+      expect(res.status).toBe(200);
+      const ticket = readVoiceSessionTicket(
+        user.id,
+        res.body.data.session_ticket,
+      );
+      expect(ticket).toMatchObject({
+        callSecondsLeft: 1800,
+        callLimitReason: 'call',
+      });
+    } finally {
+      if (previous === undefined) delete process.env.VOICE_MAX_CALL_MINUTES;
+      else process.env.VOICE_MAX_CALL_MINUTES = previous;
+    }
   });
 
   it('old builds without openai_live get gemini on an openai server', async () => {

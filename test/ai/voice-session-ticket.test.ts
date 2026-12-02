@@ -20,6 +20,7 @@ const base = {
   record: false,
   deviceModel: null,
   callSecondsLeft: 600,
+  callLimitReason: 'free_monthly' as const,
 };
 
 describe('voice session ticket', () => {
@@ -27,6 +28,17 @@ describe('voice session ticket', () => {
     const ticket = signVoiceSessionTicket(base, 1000);
     expect(readVoiceSessionTicket('user-1', ticket, 2000)).toEqual({
       ...base,
+      issuedAt: 1000,
+    });
+  });
+
+  it('reads a ticket signed before callLimitReason existed, as null', () => {
+    const old: Partial<typeof base> = {...base};
+    delete old.callLimitReason;
+    const ticket = signVoiceSessionTicket(old as typeof base, 1000);
+    expect(readVoiceSessionTicket('user-1', ticket, 2000)).toEqual({
+      ...base,
+      callLimitReason: null,
       issuedAt: 1000,
     });
   });
