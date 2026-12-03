@@ -73,6 +73,24 @@ export const SERVER_TOOL_DECLARATIONS: FunctionDeclaration[] = [
     },
   },
   {
+    name: 'reply_to_reflection',
+    behavior: Behavior.BLOCKING,
+    description:
+      'Reply to one of today\'s reflection cards (the daily questions on Overview) for the host, when they ask ("write this as a reply to the reflection card", "answer today\'s question with…"). Their words go in as their reply in one step and the card shows as answered; do not do this on the screen. Use their own words; keep them, do not summarise.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        text: {type: Type.STRING, description: 'The reply, in their words.'},
+        card: {
+          type: Type.STRING,
+          description:
+            'Words from the card\'s question when they said which card; leave out for the first card.',
+        },
+      },
+      required: ['text'],
+    },
+  },
+  {
     name: 'remember_fact',
     behavior: Behavior.BLOCKING,
     description:
