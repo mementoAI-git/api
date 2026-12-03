@@ -69,8 +69,9 @@ function isShortHostFarewell(text: string): boolean {
  * turn Memento answered was a farewell, and Memento's answer is one too.
  *
  * The host's own words can be transcribed after Memento has started its
- * goodbye (a late ". Bye"). So after Memento's goodbye, a short farewell from
- * the host keeps it finished; anything else from the host ends it.
+ * goodbye (a late ". Bye"), even in the middle of it ("Take" ". Bye" "care.").
+ * So a short farewell from the host keeps Memento's reply going and the
+ * goodbye finished; anything else from the host ends it.
  */
 export class GoodbyeTracker {
   private role: 'user' | 'ai' | null = null;
@@ -86,9 +87,12 @@ export class GoodbyeTracker {
     if (!delta.trim()) return this.finished();
     if (role !== this.role) {
       if (role === 'ai') {
-        // Memento carrying on after the host's short goodbye continues the
-        // same reply; anything else starts a new one.
-        if (!this.finished()) {
+        if (this.replyText && isShortHostFarewell(this.hostText)) {
+          // The host's short goodbye only interrupted Memento's reply (often a
+          // late transcript of what Memento is answering): it is the same
+          // reply, answering both.
+          this.answeredText += this.hostText;
+        } else {
           this.answeredText = this.hostText;
           this.replyText = '';
         }
