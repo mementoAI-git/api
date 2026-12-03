@@ -82,6 +82,14 @@ describe('GoodbyeTracker', () => {
     expect(tracker.push('ai', ' care.')).toBe(true);
   });
 
+  it('a blank transcript update from the host keeps the goodbye', () => {
+    // Hannah's simulator call.
+    const tracker = new GoodbyeTracker();
+    tracker.push('user', ' Thanks. That’s all for now. Bye');
+    expect(tracker.push('ai', ' Bye. Take')).toBe(true);
+    expect(tracker.push('user', ' ')).toBe(true);
+  });
+
   it('the host saying more than a short goodbye after Memento’s ends it', () => {
     const tracker = new GoodbyeTracker();
     tracker.push('user', 'That’s all for now');

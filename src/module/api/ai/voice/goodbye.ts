@@ -82,6 +82,8 @@ export class GoodbyeTracker {
 
   /** Adds a transcript delta. Returns true while the call is in a finished goodbye. */
   push(role: 'user' | 'ai', delta: string): boolean {
+    // A blank transcript update says nothing; it must not count as the host speaking.
+    if (!delta.trim()) return this.finished();
     if (role !== this.role) {
       if (role === 'ai') {
         // Memento carrying on after the host's short goodbye continues the
