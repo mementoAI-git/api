@@ -1,4 +1,5 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
+import logger from '../../src/utils/logger';
 
 vi.mock('../../src/module/api/ai/voice/server-tools', () => ({
   runVoiceServerTool: vi.fn(),
@@ -423,8 +424,28 @@ describe('LiveCallAttachment', () => {
   function appendedPrompts(socket: FakeSocket) {
     return socket.sent
       .filter(m => m.type === 'session.instructions.append')
-      .map(m => m.instructions);
+      .map(m => m.content);
   }
+
+  it('sends call-limit prompts in GPT-Live’s append shape', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const {socket} = await attach(
+      makeTicket({issuedAt: Date.now(), callSecondsLeft: 150}),
+    );
+    await vi.advanceTimersByTimeAsync(150_000);
+    const appends = socket.sent.filter(
+      m => m.type === 'session.instructions.append',
+    );
+    expect(appends).toHaveLength(2);
+    for (const append of appends) {
+      // GPT-Live rejects an append without delegation_id
+      // (missing_required_parameter); null means session-wide.
+      expect(append).toHaveProperty('delegation_id', null);
+      expect(typeof append.content).toBe('string');
+      expect(append.content.length).toBeGreaterThan(0);
+      expect(append).not.toHaveProperty('instructions');
+    }
+  });
 
   it('sends ending-soon and time-up from the ticket, not the original call start', async () => {
     vi.useFakeTimers({now: 1_700_000_000_000});
@@ -655,6 +676,79 @@ describe('LiveCallAttachment', () => {
     });
     await attachment.settled();
     expect(vi.mocked(recordVoiceCallSeconds).mock.calls.length).toBe(before);
+  });
+
+  it('logs GPT-Live error events', async () => {
+    const warn = vi.spyOn(logger, 'warn');
+    const {attachment, socket} = await attach(makeTicket());
+    socket.event({
+      type: 'error',
+      event_id: 'e1',
+      error: {
+        type: 'invalid_request_error',
+        code: 'missing_required_parameter',
+        message: "Missing required parameter: 'delegation_id'.",
+        param: 'delegation_id',
+      },
+    });
+    await attachment.settled();
+    expect(warn).toHaveBeenCalledWith(
+      expect.objectContaining({
+        code: 'missing_required_parameter',
+        param: 'delegation_id',
+        message: "Missing required parameter: 'delegation_id'.",
+      }),
+      'voice.openai.provider_error',
+    );
+  });
+
+  it('logs each task with when its answer came back and was spoken', async () => {
+    vi.useFakeTimers({now: 1_700_000_000_000});
+    const info = vi.spyOn(logger, 'info');
+    const {attachment, socket} = await attach(makeTicket());
+    const inner = (id: string, event: Record<string, unknown>) =>
+      socket.event({
+        type: 'response.event',
+        event_id: id,
+        delegation_id: 'd1',
+        event,
+      });
+    socket.event({
+      type: 'session.delegation.created',
+      event_id: 't1',
+      offset_ms: 16_200,
+      delegation: {id: 'd1', type: 'delegation', target: 'responses'},
+    });
+    inner('t2', {
+      type: 'response.output_item.done',
+      item: {type: 'function_call', call_id: 'c1', name: 'type_text'},
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    inner('t3', {type: 'response.output_item.done', item: {type: 'message'}});
+    await vi.advanceTimersByTimeAsync(20_000);
+    socket.event({
+      type: 'session.input_transcript.delta',
+      event_id: 't4',
+      delta: ' Are you still there?',
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    socket.event({
+      type: 'session.output_transcript.delta',
+      event_id: 't5',
+      delta: ' Yeah, done.',
+    });
+    await attachment.settled();
+    expect(info).toHaveBeenCalledWith(
+      expect.objectContaining({
+        delegationId: 'd1',
+        offsetMs: 16_200,
+        tools: ['type_text'],
+        answeredAfterMs: 1_000,
+        spokeAfterMs: 21_000,
+        hostSpokeFirst: true,
+      }),
+      'voice.openai.task',
+    );
   });
 
   describe('goodbye without end_call', () => {
