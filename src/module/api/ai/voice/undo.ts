@@ -14,6 +14,7 @@ import type {
   VoiceUndo,
 } from './server-tool-types';
 import {failed} from './tool-errors';
+import {removeReflectionReply} from './reflection-reply';
 
 /**
  * "Undo that": reverses the most recent thing Memento did by voice, one per
@@ -229,6 +230,9 @@ async function reverse(
         effects: [{type: 'refresh', what: 'beneficiaries'}],
         note: `The invitation email to ${undo.email} had already been sent; say so.`,
       };
+    case 'remove_reflection_reply':
+      await removeReflectionReply(userId, undo);
+      return {effects: [{type: 'refresh', what: 'memories'}]};
   }
 }
 

@@ -15,6 +15,10 @@ import {
 } from './server-tool-declarations';
 import {failed} from './tool-errors';
 import {undoLastAction} from './undo';
+import {
+  REFLECTION_REPLY_TOOL_NAME,
+  replyToReflection,
+} from './reflection-reply';
 
 export {SERVER_TOOL_NAMES} from './server-tool-declarations';
 
@@ -203,6 +207,7 @@ const HANDLERS: Record<
   [OPEN_STORY_TOOL_NAME]: openStory,
   [UNDO_LAST_ACTION_TOOL_NAME]: (userId, _args, context) =>
     undoLastAction(userId, {sessionId: context.sessionId}),
+  [REFLECTION_REPLY_TOOL_NAME]: replyToReflection,
   ...CONTENT_ACTION_HANDLERS,
   ...SHARED_READ_HANDLERS,
 };
