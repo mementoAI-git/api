@@ -84,7 +84,7 @@ export const SERVER_TOOL_DECLARATIONS: FunctionDeclaration[] = [
         card: {
           type: Type.STRING,
           description:
-            'Words from the card\'s question when they said which card; leave out for the first card.',
+            "Words from the card's question when they said which card; leave out for the first card.",
         },
       },
       required: ['text'],
