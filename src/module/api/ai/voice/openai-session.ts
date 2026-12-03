@@ -71,7 +71,7 @@ export async function startOpenAiLiveSession(
       resolveGeminiVoiceName(
         user.chat_voice ?? undefined,
         user.chat_voice_provider ?? undefined,
-      ).voiceId,
+      ).voiceName,
     ),
   });
 

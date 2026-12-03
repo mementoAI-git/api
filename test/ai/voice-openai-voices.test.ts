@@ -1,26 +1,29 @@
 import {describe, expect, it} from 'vitest';
 import {
-  OPENAI_VOICE_FOR_PERSONA,
+  OPENAI_VOICE_FOR_GEMINI_VOICE,
   openAiVoiceFor,
 } from '../../src/module/api/ai/voice/openai-voices';
 import {resolveGeminiVoiceName} from '../../src/module/api/ai/service';
 
 describe('openAiVoiceFor', () => {
-  it('gives each of the six voices its own GPT-Live voice', () => {
-    expect(Object.keys(OPENAI_VOICE_FOR_PERSONA).sort()).toEqual([
-      'denver',
-      'hannah',
-      'josef',
-      'leo',
-      'maya',
-      'sue',
+  it('gives each of the six Gemini voices its own GPT-Live voice', () => {
+    expect(Object.keys(OPENAI_VOICE_FOR_GEMINI_VOICE).sort()).toEqual([
+      'Aoede',
+      'Enceladus',
+      'Fenrir',
+      'Kore',
+      'Leda',
+      'Puck',
     ]);
-    expect(new Set(Object.values(OPENAI_VOICE_FOR_PERSONA)).size).toBe(6);
+    expect(new Set(Object.values(OPENAI_VOICE_FOR_GEMINI_VOICE)).size).toBe(6);
   });
 
-  it('matches a saved Gemini name through the voice catalogue', () => {
-    const {voiceId} = resolveGeminiVoiceName('Leda', 'gemini');
-    expect(openAiVoiceFor(voiceId)).toBe('gleam');
+  it('follows the Gemini voice the app saves, not the server catalogue labels', () => {
+    // The app saves Sue as Aoede and Hannah as Kore.
+    const sue = resolveGeminiVoiceName('Aoede', 'gemini').voiceName;
+    const hannah = resolveGeminiVoiceName('Kore', 'gemini').voiceName;
+    expect(openAiVoiceFor(sue)).toBe('marin');
+    expect(openAiVoiceFor(hannah)).toBe('halo');
   });
 
   it('falls back to the configured voice for anything else', () => {
