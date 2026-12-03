@@ -12,7 +12,8 @@ import {BadRequestException, NotFoundException} from '../utils/service-error';
 import {deleteFileEverywhere} from './storage';
 import logger from '../utils/logger';
 
-export const MEMORY_RECOVERY_MS = 30 * 24 * 60 * 60 * 1000;
+export const MEMORY_RECOVERY_DAYS = 14;
+export const MEMORY_RECOVERY_MS = MEMORY_RECOVERY_DAYS * 24 * 60 * 60 * 1000;
 
 /** Never infer deletion time from created_at/updated_at. Legacy rows get a fresh window. */
 export async function backfillMemoryRecovery(

@@ -1,4 +1,5 @@
 import {config as loadDotenv} from 'dotenv';
+import {assertVoiceProviderConfig} from '../module/api/ai/voice/provider';
 
 export type RuntimeConfig = {
   nodeEnv: string;
@@ -83,6 +84,11 @@ export function validateRuntimeConfig(env: Environment): RuntimeConfig {
   // bootstrap instead of allowing the first attachment-bearing request to fail.
   validateFileSigningKeys(env.FILE_URL_SIGNING_KEYS);
   validatePercentage(env, 'VOICE_TURN_AB_PERCENT');
+  assertVoiceProviderConfig(
+    (env.VOICE_PROVIDER_DEFAULT || 'gemini').toLowerCase(),
+    env.OPENAI_API_KEY,
+    env.OPENAI_LIVE_DELEGATE_MODEL,
+  );
 
   if (isProduction) {
     requireSecret(env, 'JWT_SECRET');

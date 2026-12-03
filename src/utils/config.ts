@@ -131,6 +131,16 @@ export const VOICE_TURN_AB_PERCENT = Number(
 export const VOICE_PROVIDER_DEFAULT = (
   process.env.VOICE_PROVIDER_DEFAULT || 'gemini'
 ).toLowerCase();
+
+// OpenAI GPT-Live voice (WebRTC). Only used when VOICE_PROVIDER_DEFAULT=openai.
+export const OPENAI_API_KEY = process.env.OPENAI_API_KEY;
+export const OPENAI_LIVE_MODEL =
+  process.env.OPENAI_LIVE_MODEL || 'gpt-live-1.1';
+export const OPENAI_LIVE_VOICE = process.env.OPENAI_LIVE_VOICE || 'marin';
+export const OPENAI_LIVE_DELEGATE_MODEL =
+  process.env.OPENAI_LIVE_DELEGATE_MODEL;
+// Silence (ms) that ends the host's turn on the OpenAI voice path.
+export const VOICE_TURN_GAP_MS = Number(process.env.VOICE_TURN_GAP_MS || 1200);
 export const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
 export const ELEVENLABS_BASE_URL =
   process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1';

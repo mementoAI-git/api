@@ -5,8 +5,15 @@ export interface INotifyTeamFeedback {
   message: string;
   name: string;
   email: string;
-  screenshot: string;
+  /** The images attached to the feedback, read from storage. */
+  attachments: FeedbackAttachment[];
   feedbackId: string;
+}
+
+export interface FeedbackAttachment {
+  filename: string;
+  content: Buffer;
+  contentType: string;
 }
 
 export type SecurityEvent =

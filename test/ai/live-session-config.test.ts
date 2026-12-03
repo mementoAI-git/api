@@ -235,6 +235,7 @@ describe('voice client capabilities', () => {
       serverTools: false,
       screenControl: false,
       screenFields: false,
+      openaiLive: false,
     });
   });
 
@@ -247,6 +248,7 @@ describe('voice client capabilities', () => {
       serverTools: true,
       screenControl: false,
       screenFields: false,
+      openaiLive: false,
     });
   });
 
@@ -267,6 +269,7 @@ describe('voice client capabilities', () => {
       serverTools: false,
       screenControl: false,
       screenFields: false,
+      openaiLive: false,
     });
   });
 
@@ -277,6 +280,7 @@ describe('voice client capabilities', () => {
       serverTools: false,
       screenControl: false,
       screenFields: false,
+      openaiLive: false,
     });
     expect(parseVoiceClientCapabilities(undefined)).toEqual({
       memoryTool: false,
@@ -284,6 +288,7 @@ describe('voice client capabilities', () => {
       serverTools: false,
       screenControl: false,
       screenFields: false,
+      openaiLive: false,
     });
     expect(parseVoiceClientCapabilities(['search_memories'])).toEqual({
       memoryTool: false,
@@ -291,6 +296,7 @@ describe('voice client capabilities', () => {
       serverTools: false,
       screenControl: false,
       screenFields: false,
+      openaiLive: false,
     });
   });
 });
@@ -366,5 +372,14 @@ describe('voice turn detection A/B', () => {
       /what you remember or know about them/,
     );
     expect(declaration?.description).toMatch(/past conversations/);
+  });
+});
+
+describe('openai_live capability', () => {
+  it('is parsed', () => {
+    expect(
+      parseVoiceClientCapabilities('server_tools,openai_live').openaiLive,
+    ).toBe(true);
+    expect(parseVoiceClientCapabilities('server_tools').openaiLive).toBe(false);
   });
 });

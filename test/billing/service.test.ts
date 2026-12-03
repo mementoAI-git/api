@@ -401,8 +401,8 @@ void test('free summary includes the month’s voice minutes', async () => {
     seconds: 600,
   });
   const free = await getSubscriptionSummary(user.id);
-  assert.equal(free.data.usage.voice_seconds_limit, 5400);
+  assert.equal(free.data.usage.voice_seconds_limit, 3600);
   assert.equal(free.data.usage.voice_seconds_used, 600);
-  assert.equal(free.data.usage.voice_seconds_left, 4800);
+  assert.equal(free.data.usage.voice_seconds_left, 3000);
   assert.ok(free.data.usage.voice_allowance_resets_at);
 });

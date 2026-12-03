@@ -119,6 +119,19 @@ router.post(
   validate(dto.voiceCallRecordingSchema),
   ctrl.saveVoiceCallRecording,
 );
+router.get(
+  '/voice/calls/:sessionId',
+  gaurd,
+  validate(dto.voiceCallStatusSchema),
+  ctrl.getVoiceCallStatus,
+);
+router.post(
+  '/voice/openai/sessions',
+  gaurd,
+  requireFeature('ai.live_ephemeral_token'),
+  validate(dto.voiceOpenAiSessionSchema),
+  ctrl.createOpenAiVoiceSession,
+);
 router.post(
   '/spoken-reply',
   gaurd,

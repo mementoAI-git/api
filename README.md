@@ -182,6 +182,27 @@ apply. To test Free plans or real subscription expiry on staging, set
 `STAGING_AUTO_PRO=false` and reload both processes with the updated environment;
 the original subscription behavior resumes without a data migration.
 
+### Staging sign-in allowlist
+
+Set `STAGING_ALLOWED_EMAILS` (comma separated, case-insensitive) on staging to
+let only those accounts sign in. Every sign-in path is refused for other
+accounts, and their existing sessions stop working on the next request or
+token refresh. It applies only with `MEMENTO_ENV=dev`; unset or blank lets
+everyone in, and production ignores it. Use exact addresses, not a domain:
+the team signs in with Gmail. Reload both PM2 processes after changing it.
+
+### Staging website gate
+
+The dev website (dev.mymemento.io) sits behind a Memento-styled team password
+page. nginx asks `GET /staging-gate/check` before serving any page; without a
+valid pass it shows the page from `GET /staging-gate`, whose form posts to
+`/api/staging-gate`. The right password sets an HttpOnly, Secure cookie
+(`memento_dev_gate`, 30 days), signed with `JWT_SECRET` and the password, so
+changing `STAGING_GATE_PASSWORD` signs everyone out. Attempts are rate limited
+(10 per 15 minutes). The routes exist only with `MEMENTO_ENV=dev` and a
+password set. Set the password and deploy the API before switching nginx to
+`auth_request`, or every page fails.
+
 Polar is the only active payment integration. Paystack values remain readable only where older persisted records may contain them; there is no Paystack checkout, portal, invoice, or webhook flow.
 
 The API is authoritative for subscription access and storage usage. Default storage quotas are configurable through `STORAGE_LIMIT_FREE_BYTES`, `STORAGE_LIMIT_PRO_BYTES`, and `STORAGE_LIMIT_LEGACY_BYTES`; the shipped defaults are 200 MiB for Free and 10 GiB for Pro and Legacy. A per-user administrative override takes precedence. Limits are enforced unless `STORAGE_QUOTA_ENFORCEMENT_ENABLED=false`; uploads over the limit return 403 `storage_quota_exceeded`, and `/staff/operations` counts accounts already over theirs (`storage_over_limit`). See [the billing implementation checklist](BILLING_IMPLEMENTATION_CHECKLIST.md) for contract, reconciliation, deployment, and staging sign-off requirements.

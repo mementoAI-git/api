@@ -191,7 +191,7 @@ const memoriesDocs = {
                         type: 'string',
                         format: 'date-time',
                         description:
-                          'Recovery deadline, 30 days after deletion',
+                          'Recovery deadline, 14 days after deletion',
                       },
                       created_at: {
                         type: 'string',
@@ -671,7 +671,7 @@ const memoriesDocs = {
                         type: 'string',
                         format: 'date-time',
                         description:
-                          'Recovery deadline, 30 days after deletion',
+                          'Recovery deadline, 14 days after deletion',
                       },
                       created_at: {
                         type: 'string',
@@ -798,7 +798,7 @@ const memoriesDocs = {
       tags: ['Memories'],
       summary: 'Delete Memory',
       description:
-        'Move an owned memory to Deleted for 30 days. Returns the updated memory with deleted_at and delete_after (UTC ISO timestamps). Repeated deletes do not extend the deadline. delete_permanently=true requires an already deleted memory: it disappears from lists immediately, cannot be recovered, and durable worker cleanup removes its unshared media.',
+        'Move an owned memory to Deleted for 14 days. Returns the updated memory with deleted_at and delete_after (UTC ISO timestamps). Repeated deletes do not extend the deadline. delete_permanently=true requires an already deleted memory: it disappears from lists immediately, cannot be recovered, and durable worker cleanup removes its unshared media.',
       security: [{bearerAuth: []}],
       parameters: [
         {
@@ -838,7 +838,7 @@ const memoriesDocs = {
                   status: {type: 'string', example: 'success'},
                   message: {
                     type: 'string',
-                    example: 'Memory moved to Deleted for 30 days',
+                    example: 'Memory moved to Deleted for 14 days',
                   },
                   data: {
                     type: 'object',

@@ -167,7 +167,7 @@ describe('free plan monthly voice minutes', () => {
   it('lets a free member call, limited to the minutes left this month', async () => {
     delete process.env.VOICE_MAX_CALL_MINUTES;
     const user = await createUserFixture();
-    await usedEarlier(user.id, 60 * 60);
+    await usedEarlier(user.id, 30 * 60);
 
     const res = await token(issueLegacyAccessToken(user));
 
