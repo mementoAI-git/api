@@ -82,6 +82,23 @@ describe('GoodbyeTracker', () => {
     expect(tracker.push('ai', ' care.')).toBe(true);
   });
 
+  it('Memento’s goodbye split by the host’s late goodbye still counts', () => {
+    // Josef's simulator call: "Take care." arrived around the host's late ". Bye".
+    const tracker = new GoodbyeTracker();
+    tracker.push('user', ' Thanks, that’s all for now');
+    expect(tracker.push('ai', ' Take')).toBe(false);
+    expect(tracker.push('user', '. Bye')).toBe(false);
+    expect(tracker.push('ai', ' care.')).toBe(true);
+  });
+
+  it('a short host remark that is not a goodbye starts a new reply', () => {
+    const tracker = new GoodbyeTracker();
+    tracker.push('user', 'Bye!');
+    tracker.push('ai', 'Bye, take care.');
+    tracker.push('user', 'Oh wait!');
+    expect(tracker.push('ai', ' Of course, go on.')).toBe(false);
+  });
+
   it('a blank transcript update from the host keeps the goodbye', () => {
     // Hannah's simulator call.
     const tracker = new GoodbyeTracker();
