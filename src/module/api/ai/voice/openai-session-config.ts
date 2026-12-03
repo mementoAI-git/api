@@ -1,7 +1,6 @@
 import {
   OPENAI_LIVE_DELEGATE_MODEL,
   OPENAI_LIVE_MODEL,
-  OPENAI_LIVE_VOICE,
 } from '../../../../utils/config';
 import logger from '../../../../utils/logger';
 import type {OpenAiFunctionTool} from './openai-tools';
@@ -54,6 +53,8 @@ export function buildLiveSessionConfig(o: {
   recentTurns: {role: 'user' | 'assistant'; text: string}[];
   tools: OpenAiFunctionTool[];
   record: boolean;
+  /** GPT-Live voice name (openAiVoiceFor). Fixed for the session. */
+  voice: string;
 }): LiveSessionConfig {
   const greeting: LiveInputMessage = {
     role: 'developer',
@@ -85,7 +86,7 @@ export function buildLiveSessionConfig(o: {
     model: OPENAI_LIVE_MODEL,
     instructions: trimInstructions(o.instructions),
     input: [greeting, ...turns.slice(start)],
-    audio: {output: {voice: OPENAI_LIVE_VOICE}},
+    audio: {output: {voice: o.voice}},
     delegation: {
       type: 'responses',
       responses: {model: OPENAI_LIVE_DELEGATE_MODEL, tools: o.tools},

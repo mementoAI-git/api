@@ -9,7 +9,9 @@ import {NotFoundException, ServiceError} from '../../../../utils/service-error';
 import {buildVoiceTools} from '../live-session-config';
 import {LiveCallAttachment} from './live-attachment';
 import {openLiveSessions, registerLiveSession} from './live-registry';
+import {resolveGeminiVoiceName} from '../service';
 import {buildLiveSessionConfig} from './openai-session-config';
+import {openAiVoiceFor} from './openai-voices';
 import {toOpenAiFunctionTools} from './openai-tools';
 import {voiceSessionContextFor} from './session-context';
 import {readVoiceSessionTicket} from './session-ticket';
@@ -65,6 +67,12 @@ export async function startOpenAiLiveSession(
     recentTurns,
     tools: toOpenAiFunctionTools(buildVoiceTools(ticket.capabilities)),
     record: ticket.record,
+    voice: openAiVoiceFor(
+      resolveGeminiVoiceName(
+        user.chat_voice ?? undefined,
+        user.chat_voice_provider ?? undefined,
+      ).voiceId,
+    ),
   });
 
   let created: {sessionId: string; sdp: string};

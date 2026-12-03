@@ -13,6 +13,7 @@ const base = {
   recentTurns: [] as {role: 'user' | 'assistant'; text: string}[],
   tools: [],
   record: false,
+  voice: 'gleam',
 };
 
 const turns = (n: number, text = 'hi') =>
@@ -37,7 +38,7 @@ describe('buildLiveSessionConfig', () => {
     expect(cfg.input[1].content[0].type).toBe('input_text');
     expect(cfg.input[2].content[0].type).toBe('output_text');
     expect(cfg.delegation.type).toBe('responses');
-    expect(cfg.audio.output.voice).toBeDefined();
+    expect(cfg.audio.output.voice).toBe('gleam');
   });
 
   it('drops oldest turns past 128 messages', () => {
