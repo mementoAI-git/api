@@ -1464,8 +1464,8 @@ export async function createEphemeralToken(
         live: {
           model: OPENAI_LIVE_MODEL,
           voice: {
-            id: openAiVoiceFor(voiceId),
-            name: openAiVoiceFor(voiceId),
+            id: openAiVoiceFor(voiceName),
+            name: openAiVoiceFor(voiceName),
             provider: 'openai' as const,
           },
         },
