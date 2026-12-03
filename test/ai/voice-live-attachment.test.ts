@@ -689,6 +689,19 @@ describe('LiveCallAttachment', () => {
       expect(closes(socket)).toBe(1);
     });
 
+    it('still closes when the host’s goodbye is transcribed after Memento’s', async () => {
+      vi.useFakeTimers();
+      const {socket} = await attach(makeTicket());
+
+      say(socket, 'user', ' Thanks. That’s all for now');
+      say(socket, 'ai', ' Bye. Take');
+      say(socket, 'user', '. Bye');
+      say(socket, 'ai', ' care.');
+
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS);
+      expect(closes(socket)).toBe(1);
+    });
+
     it('leaves it to the phone when the model called end_call', async () => {
       vi.useFakeTimers();
       const {socket} = await attach(makeTicket());

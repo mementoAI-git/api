@@ -72,6 +72,32 @@ describe('GoodbyeTracker', () => {
     expect(tracker.push('ai', 'Of course, go on.')).toBe(false);
   });
 
+  it('the host’s own goodbye transcribed late keeps the goodbye', () => {
+    // Sue's simulator call: the host's "Bye!" was transcribed after Memento
+    // had started its goodbye.
+    const tracker = new GoodbyeTracker();
+    tracker.push('user', ' Thanks. That’s all for now');
+    expect(tracker.push('ai', ' Bye. Take')).toBe(true);
+    expect(tracker.push('user', '. Bye')).toBe(true);
+    expect(tracker.push('ai', ' care.')).toBe(true);
+  });
+
+  it('a blank transcript update from the host keeps the goodbye', () => {
+    // Hannah's simulator call.
+    const tracker = new GoodbyeTracker();
+    tracker.push('user', ' Thanks. That’s all for now. Bye');
+    expect(tracker.push('ai', ' Bye. Take')).toBe(true);
+    expect(tracker.push('user', ' ')).toBe(true);
+  });
+
+  it('the host saying more than a short goodbye after Memento’s ends it', () => {
+    const tracker = new GoodbyeTracker();
+    tracker.push('user', 'That’s all for now');
+    tracker.push('ai', 'Bye, take care.');
+    expect(tracker.push('user', 'Bye. Oh wait, actually')).toBe(true);
+    expect(tracker.push('user', ' I forgot to tell you something')).toBe(false);
+  });
+
   it('Memento turning it into a question ends the goodbye', () => {
     const tracker = new GoodbyeTracker();
     tracker.push('user', 'I have to go.');
