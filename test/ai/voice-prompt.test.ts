@@ -12,6 +12,9 @@ describe('voice prompt', () => {
     expect(section).toMatch(/one to three short sentences/i);
     expect(section).toMatch(/interrupt/i);
     expect(section).toMatch(/Greet only once/i);
+    // Without call actions too: the rule about saying nothing after a goodbye
+    // must not depend on end_call being available.
+    expect(section).toMatch(/after you have said goodbye, say nothing more/i);
     expect(section).toMatch(/unclear/i);
     expect(section).toMatch(/this section wins/i);
   });
@@ -68,6 +71,17 @@ describe('voice prompt', () => {
     const first = buildVoiceGreetingInstruction({hasRecentTurns: false});
     expect(first).toMatch(/^Greet the host/);
     expect(first).toMatch(/one short/i);
+    // Every greeting is for the start of the call only.
+    for (const greeting of [
+      first,
+      buildVoiceGreetingInstruction({hasRecentTurns: true}),
+      buildVoiceGreetingInstruction({
+        hasRecentTurns: false,
+        reflectionTopic: 'Grandma',
+      }),
+    ]) {
+      expect(greeting).toMatch(/only at the start of the call/i);
+    }
   });
 
   it('adds memory tool guidance only when the tool is enabled', () => {
