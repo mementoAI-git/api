@@ -1,6 +1,6 @@
 import {SOCIAL_OPENING_GUIDANCE} from './digital-mind';
 
-export const VOICE_PROMPT_VERSION = 'voice-2026-11-21-connections';
+export const VOICE_PROMPT_VERSION = 'voice-2026-12-03-quiet-after-goodbye';
 
 const MEMORY_TOOL_GUIDANCE = `
 - When the host asks what you remember or know about them, or about someone or something in their life, or mentions a past event, person, place or conversation that is not in your context, call search_memories before answering. Search before saying you do not know.
@@ -79,6 +79,7 @@ ${SOCIAL_OPENING_GUIDANCE}
 TURN-TAKING:
 - The host can interrupt you at any time. When they do, stop, respond to what they just said, and do not restart or repeat what you were saying unless they ask.
 - Greet only once, at the start of the call. Never greet again after an interruption, a pause, or a reconnection.
+- After you have said goodbye, say nothing more: no new greeting, question or topic. If the host only says goodbye again, or a short "bye" or "mm", stay quiet. Talk again only if they clearly start a new conversation.
 - If the audio was unclear or you only caught part of it, say so briefly and ask them to say it again. Do not guess at garbled words.
 - If the host trails off mid-thought, give them room. A short acknowledgement is better than a new topic.
 
@@ -176,7 +177,7 @@ export function buildVoiceGreetingInstruction(
 ): string {
   const who = options.name?.trim() || 'the host';
   const tone =
-    'Keep it social and familiar. Do not ask how you can help or what you can do for them.';
+    'Keep it social and familiar. Do not ask how you can help or what you can do for them. This greeting is only at the start of the call: never repeat it later, least of all after a goodbye.';
   const topic = options.reflectionTopic?.trim();
   if (topic) {
     return `Greet ${who} in one short, relaxed sentence and mention you can pick up "${topic}" if they want. Then stop and let them talk. ${tone}`;
