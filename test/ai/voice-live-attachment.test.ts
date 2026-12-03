@@ -25,6 +25,7 @@ vi.mock('../../src/module/api/file/service', () => ({
 
 import {
   CALL_END_GRACE_MS,
+  GOODBYE_CLOSE_AFTER_MS,
   LiveCallAttachment,
   type SocketLike,
 } from '../../src/module/api/ai/voice/live-attachment';
@@ -654,5 +655,87 @@ describe('LiveCallAttachment', () => {
     });
     await attachment.settled();
     expect(vi.mocked(recordVoiceCallSeconds).mock.calls.length).toBe(before);
+  });
+
+  describe('goodbye without end_call', () => {
+    let n = 0;
+    const say = (socket: FakeSocket, role: 'user' | 'ai', delta: string) =>
+      socket.event({
+        type:
+          role === 'user'
+            ? 'session.input_transcript.delta'
+            : 'session.output_transcript.delta',
+        event_id: `g${++n}`,
+        delta,
+      });
+    const closes = (socket: FakeSocket) =>
+      socket.sent.filter(m => m.type === 'session.close').length;
+
+    it('closes the session once Memento’s goodbye has finished', async () => {
+      vi.useFakeTimers();
+      const {socket} = await attach(makeTicket());
+
+      say(socket, 'user', ' Thanks, that’s all for now');
+      say(socket, 'ai', ' Mm.');
+      say(socket, 'user', '. Bye');
+      say(socket, 'ai', ' Bye.');
+      await vi.advanceTimersByTimeAsync(1_000);
+      say(socket, 'ai', ' Take care.');
+
+      // Each goodbye word pushes the close back.
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS - 1);
+      expect(closes(socket)).toBe(0);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(closes(socket)).toBe(1);
+    });
+
+    it('leaves it to the phone when the model called end_call', async () => {
+      vi.useFakeTimers();
+      const {socket} = await attach(makeTicket());
+
+      say(socket, 'user', 'Please end the call now');
+      socket.event(functionCall('e1', 'fc_end', 'end_call'));
+      say(socket, 'ai', 'Sure thing. Bye, take care.');
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS * 2);
+
+      expect(closes(socket)).toBe(0);
+    });
+
+    it('keeps the call going when the host speaks again', async () => {
+      vi.useFakeTimers();
+      const {socket} = await attach(makeTicket());
+
+      say(socket, 'user', 'I have to go. Bye!');
+      say(socket, 'ai', 'Bye, take care.');
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS - 500);
+      say(socket, 'user', 'Oh wait, one more thing');
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS * 2);
+
+      expect(closes(socket)).toBe(0);
+    });
+
+    it('does not close on Memento’s goodbye alone', async () => {
+      vi.useFakeTimers();
+      const {socket} = await attach(makeTicket());
+
+      say(socket, 'user', 'I went for a walk by the river.');
+      say(socket, 'ai', 'Lovely. Talk soon about it!');
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS * 2);
+
+      expect(closes(socket)).toBe(0);
+    });
+
+    it('does not close after the session already closed', async () => {
+      vi.useFakeTimers();
+      const {attachment, socket} = await attach(makeTicket());
+
+      say(socket, 'user', 'Bye!');
+      say(socket, 'ai', 'Bye, take care.');
+      socket.event({type: 'session.closed', event_id: 'closed-1'});
+      await vi.advanceTimersByTimeAsync(GOODBYE_CLOSE_AFTER_MS * 2);
+      await attachment.settled();
+
+      expect(closes(socket)).toBe(0);
+    });
   });
 });
