@@ -8,6 +8,7 @@ import {persistUploadedFiles} from '../../file/service';
 import {callStartedAt} from './call-limit';
 import {callLimitPrompts} from './call-limit-prompts';
 import {endVoiceCall, saveVoiceCallRecording} from './calls';
+import {GoodbyeTracker} from './goodbye';
 import {
   LiveTurnBuilder,
   type ClosedTurn,
@@ -73,6 +74,12 @@ const DEFAULT_TURN_GAP_MS = 1_200;
  * registers; this wait keeps that from ending the call.
  */
 export const CALL_END_GRACE_MS = 20_000;
+/**
+ * How long after Memento's last goodbye words the server closes the session
+ * when the model said goodbye without calling end_call. Long enough for the
+ * goodbye audio to finish playing on the phone.
+ */
+export const GOODBYE_CLOSE_AFTER_MS = 2_500;
 
 /** This process, as the owner of the attach connections it holds. */
 const OWNER = `${hostname()}:${process.pid}`;
@@ -130,6 +137,10 @@ export class LiveCallAttachment {
   private startedAt = 0;
   private attachedAt = 0;
   private closed = false;
+  private goodbye = new GoodbyeTracker();
+  private goodbyeTimer: ReturnType<typeof setTimeout> | null = null;
+  /** The model called end_call: the phone hangs up after the goodbye itself. */
+  private endCallRequested = false;
 
   constructor(o: {
     sessionId: string;
@@ -237,6 +248,7 @@ export class LiveCallAttachment {
   }
 
   private stopTimers() {
+    this.cancelGoodbyeClose();
     for (const timer of this.timers) clearTimeout(timer);
     this.timers = [];
     if (this.usageTimer) clearInterval(this.usageTimer);
@@ -313,6 +325,10 @@ export class LiveCallAttachment {
           inner?.type === 'response.output_item.done' &&
           inner.item?.type === 'function_call'
         ) {
+          if (inner.item.name === 'end_call') {
+            this.endCallRequested = true;
+            this.cancelGoodbyeClose();
+          }
           this.track(this.runFunctionCall(inner.item));
         }
         return;
@@ -415,6 +431,36 @@ export class LiveCallAttachment {
 
     const turns = this.builder.push({role, delta: event.delta, startMs, endMs});
     if (turns.length) this.queue(() => this.saveTurns(turns, spans));
+
+    if (this.goodbye.push(role, event.delta)) this.scheduleGoodbyeClose();
+    else this.cancelGoodbyeClose();
+  }
+
+  /**
+   * Both sides said goodbye but the model did not call end_call: close the
+   * session once Memento's goodbye has finished. Every new goodbye word pushes
+   * the close back; the host speaking again, or Memento asking a question,
+   * cancels it.
+   */
+  private scheduleGoodbyeClose() {
+    if (this.closed || this.endCallRequested) return;
+    this.cancelGoodbyeClose();
+    this.goodbyeTimer = setTimeout(() => {
+      this.goodbyeTimer = null;
+      if (this.closed || this.endCallRequested || !this.goodbye.finished()) {
+        return;
+      }
+      logger.info(
+        {sessionId: this.sessionId, callId: this.ticket.callId},
+        'voice.openai.goodbye_close',
+      );
+      this.send({type: 'session.close'});
+    }, GOODBYE_CLOSE_AFTER_MS);
+  }
+
+  private cancelGoodbyeClose() {
+    if (this.goodbyeTimer) clearTimeout(this.goodbyeTimer);
+    this.goodbyeTimer = null;
   }
 
   private async saveTurns(turns: ClosedTurn[], spans: LiveSegment[]) {
