@@ -57,6 +57,7 @@ import {
 import {createTestApp} from '../helpers/app';
 import {createUserFixture, issueLegacyAccessToken} from '../helpers/factories';
 import Subscription from '../../src/module/database/model/subscription';
+import User from '../../src/module/database/model/user';
 import VoiceUsage from '../../src/module/database/model/voice-usage';
 import VoiceCall from '../../src/module/database/model/voice-call';
 import {
@@ -132,9 +133,30 @@ describe('POST /ai/voice/openai/sessions', () => {
     expect(sent.sdp).toBe('offer-sdp');
     expect(sent.session.instructions).toBe('Be the host.');
     expect(sent.session.store).toBe(true);
+    // No saved voice: Denver, the default, on its GPT-Live match.
+    expect(sent.session.audio.output.voice).toBe('meridian');
     expect(LiveCallAttachment).toHaveBeenCalledWith(
       expect.objectContaining({sessionId: 'sess_1'}),
     );
+  });
+
+  it('speaks in the GPT-Live match for the member’s saved voice', async () => {
+    const user = await pro();
+    await User.updateOne(
+      {_id: user.id},
+      {chat_voice: 'maya', chat_voice_provider: 'gemini'},
+    );
+    vi.mocked(createLiveSession).mockResolvedValue({
+      sessionId: 'sess_2',
+      sdp: 'answer-sdp',
+    });
+    const res = await open(user, {
+      sdp: 'offer-sdp',
+      session_ticket: ticketFor(user.id),
+    });
+    expect(res.status).toBe(201);
+    const sent = vi.mocked(createLiveSession).mock.calls.at(-1)![0];
+    expect(sent.session.audio.output.voice).toBe('gleam');
   });
 
   it('403 for a ticket signed for another user, and createLiveSession is not called', async () => {

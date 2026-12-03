@@ -61,6 +61,7 @@ import {
 } from './live-session-config';
 import {recordAiMetric} from '../../../services/ai/metrics';
 import {voiceSessionContextFor} from './voice/session-context';
+import {openAiVoiceFor} from './voice/openai-voices';
 import type {VoiceLiveProvider} from './voice/provider';
 import {allowsSpeakerFullDuplex} from './voice/device-policy';
 import {SERVER_TOOL_NAMES} from './voice/server-tool-declarations';
@@ -94,7 +95,6 @@ import {
   OPENROUTER_CRITICAL_ENABLED,
   VOICE_TURN_AB_PERCENT,
   OPENAI_LIVE_MODEL,
-  OPENAI_LIVE_VOICE,
   FRONTEND_URL,
 } from '../../../utils/config';
 import {
@@ -1355,7 +1355,7 @@ export async function startConversation(
  * voice name (e.g. 'fenrir') - whichever is stored in chat_voice.
  * Falls back to Denver (Fenrir) if nothing matches.
  */
-function resolveGeminiVoiceName(
+export function resolveGeminiVoiceName(
   chatVoice: string | undefined,
   chatVoiceProvider: string | undefined,
 ): {voiceName: string; voiceId: string} {
@@ -1464,8 +1464,8 @@ export async function createEphemeralToken(
         live: {
           model: OPENAI_LIVE_MODEL,
           voice: {
-            id: OPENAI_LIVE_VOICE,
-            name: OPENAI_LIVE_VOICE,
+            id: openAiVoiceFor(voiceId),
+            name: openAiVoiceFor(voiceId),
             provider: 'openai' as const,
           },
         },

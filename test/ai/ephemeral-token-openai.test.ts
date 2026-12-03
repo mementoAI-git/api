@@ -82,7 +82,11 @@ describe('GET /ai/ephemeral-token provider choice', () => {
     expect(data.token).toBeUndefined();
     expect(data.provider).toBe('openai');
     expect(create).not.toHaveBeenCalled();
-    expect(data.live.voice.provider).toBe('openai');
+    expect(data.live.voice).toEqual({
+      id: 'meridian',
+      name: 'meridian',
+      provider: 'openai',
+    });
     expect(data.tools).toContain('search_memories');
     expect(data.call_ticket).toBeTruthy();
     const ticket = readVoiceSessionTicket(user.id, data.session_ticket);
