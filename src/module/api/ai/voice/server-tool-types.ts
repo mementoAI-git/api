@@ -81,7 +81,14 @@ export type VoiceUndo =
       status: string;
       schedule_date?: string;
     }
-  | {kind: 'remove_beneficiary'; id: string; email: string};
+  | {kind: 'remove_beneficiary'; id: string; email: string}
+  | {
+      kind: 'remove_reflection_reply';
+      messageId: string;
+      memoryId: string;
+      /** The reply published the reflection (draft to saved). */
+      published: boolean;
+    };
 
 /**
  * What a handler returns: the outcome, plus how to undo it and a short

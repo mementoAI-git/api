@@ -33,6 +33,7 @@ import {runVoiceServerTool} from './server-tools';
 import type {VoiceSessionTicket} from './session-ticket';
 import {recordVoiceTurns} from './turns';
 import {joinWavs, readWav, wavSeconds} from './wav-join';
+import {TaskTimeline, type TaskReport} from './openai-task-timeline';
 
 /** The parts of a WebSocket the attachment uses; `ws` provides them. */
 export type SocketLike = {
@@ -49,7 +50,11 @@ type LiveEvent = {
   delta?: string;
   start_ms?: number;
   end_ms?: number;
+  offset_ms?: number;
   usage?: {seconds?: number};
+  delegation_id?: string;
+  delegation?: {id?: string};
+  error?: {type?: string; code?: string; message?: string; param?: string};
   event?: {
     type?: string;
     item?: {
@@ -138,6 +143,7 @@ export class LiveCallAttachment {
   private attachedAt = 0;
   private closed = false;
   private goodbye = new GoodbyeTracker();
+  private readonly tasks: TaskTimeline;
   private goodbyeTimer: ReturnType<typeof setTimeout> | null = null;
   /** The model called end_call: the phone hangs up after the goodbye itself. */
   private endCallRequested = false;
@@ -152,6 +158,7 @@ export class LiveCallAttachment {
     this.ticket = o.ticket;
     this.connect = o.connect ?? defaultConnect;
     this.now = o.now ?? Date.now;
+    this.tasks = new TaskTimeline(this.now);
   }
 
   async start(): Promise<void> {
@@ -272,14 +279,17 @@ export class LiveCallAttachment {
       this.later(warnAt - now, () =>
         this.send({
           type: 'session.instructions.append',
-          instructions: prompts.endingSoon,
+          content: prompts.endingSoon,
+          // Required; null means session-wide rather than one delegation.
+          delegation_id: null,
         }),
       );
     }
     this.later(endAt - now, () => {
       this.send({
         type: 'session.instructions.append',
-        instructions: prompts.timeUp,
+        content: prompts.timeUp,
+        delegation_id: null,
       });
       this.later(CLOSE_AFTER_TIME_UP_MS, () =>
         this.send({type: 'session.close'}),
@@ -319,8 +329,36 @@ export class LiveCallAttachment {
     if (!this.firstSighting(event.event_id)) return;
 
     switch (event.type) {
+      case 'session.delegation.created':
+        if (event.delegation?.id) {
+          this.tasks.started(event.delegation.id, event.offset_ms);
+        }
+        return;
+      case 'error':
+        logger.warn(
+          {
+            sessionId: this.sessionId,
+            callId: this.ticket.callId,
+            code: event.error?.code,
+            errorType: event.error?.type,
+            param: event.error?.param,
+            message: event.error?.message,
+          },
+          'voice.openai.provider_error',
+        );
+        return;
       case 'response.event': {
         const inner = event.event;
+        if (
+          event.delegation_id &&
+          inner?.type === 'response.output_item.done'
+        ) {
+          if (inner.item?.type === 'function_call' && inner.item.name) {
+            this.tasks.tool(event.delegation_id, inner.item.name);
+          } else if (inner.item?.type === 'message') {
+            this.tasks.answered(event.delegation_id);
+          }
+        }
         if (
           inner?.type === 'response.output_item.done' &&
           inner.item?.type === 'function_call'
@@ -344,6 +382,7 @@ export class LiveCallAttachment {
         return;
       case 'session.closed':
         this.logUsage(event);
+        this.logTasks(this.tasks.flush());
         this.closed = true;
         this.stopTimers();
         this.queue(() => this.onSessionClosed());
@@ -410,7 +449,19 @@ export class LiveCallAttachment {
     this.send({type: 'response.create'});
   }
 
+  private logTasks(reports: TaskReport[]) {
+    for (const report of reports) {
+      logger.info(
+        {sessionId: this.sessionId, callId: this.ticket.callId, ...report},
+        'voice.openai.task',
+      );
+    }
+  }
+
   private onTranscript(role: LiveTurnRole, event: LiveEvent) {
+    if (typeof event.delta === 'string' && event.delta.trim()) {
+      this.logTasks(this.tasks.speech(role));
+    }
     if (!this.builder || typeof event.delta !== 'string') return;
     const fallback = this.now() - this.attachedAt;
     const startMs =
