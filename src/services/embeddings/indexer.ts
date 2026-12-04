@@ -3,6 +3,7 @@ import MemoryEmbedding, {
   type EmbeddingSource,
 } from '../../module/database/model/memory-embedding';
 import Message from '../../module/database/model/message';
+import File from '../../module/database/model/file';
 import {stripHtml} from '../../module/api/ai/voice/memory-search';
 import {EMBEDDING_MODEL, embed, pack, textHash} from '.';
 import {forgetCachedVectors} from './search';
@@ -118,8 +119,54 @@ export async function indexStories(
     .sort({updated_at: 1})
     .skip(options.skip ?? 0)
     .limit(options.limit ?? SWEEP_LIMIT)
-    .select('user title body status created_at')
+    .select('user title body status created_at attachments capture_source')
     .lean();
+
+  // Batch-load File transcripts for audio-only stories (quick captures and
+  // uploaded recordings whose transcript lives on the File, not the body).
+  // Voice call stories already have their transcript in body; skip them.
+  const audioOnlyStories = stories.filter(s => {
+    const isVoiceCall = s.capture_source === 'voice_call';
+    const hasBodyText = Boolean(stripHtml(String(s.body || '')).trim());
+    const hasAttachments =
+      Array.isArray(s.attachments) && s.attachments.length > 0;
+    return !isVoiceCall && !hasBodyText && hasAttachments;
+  });
+
+  const audioTranscripts = new Map<string, string>();
+  if (audioOnlyStories.length > 0) {
+    const allAttachmentIds = audioOnlyStories.flatMap(s =>
+      (s.attachments as unknown[]).map(a =>
+        typeof a === 'object' && a !== null && '_id' in a
+          ? String((a as {_id: unknown})._id)
+          : String(a),
+      ),
+    );
+    const files = await File.find({
+      _id: {$in: allAttachmentIds},
+      type: /^audio\//i,
+      'transcription.full_text': {$exists: true, $ne: ''},
+    })
+      .select('_id transcription')
+      .lean<{_id: unknown; transcription?: {full_text?: string}}[]>();
+
+    const fileMap = new Map(
+      files.map(f => [String(f._id), f.transcription?.full_text?.trim() ?? '']),
+    );
+
+    for (const story of audioOnlyStories) {
+      const transcript = (story.attachments as unknown[])
+        .map(a =>
+          typeof a === 'object' && a !== null && '_id' in a
+            ? String((a as {_id: unknown})._id)
+            : String(a),
+        )
+        .map(id => fileMap.get(id) ?? '')
+        .filter(Boolean)
+        .join('\n\n');
+      if (transcript) audioTranscripts.set(String(story._id), transcript);
+    }
+  }
 
   const items: Item[] = [];
   const removed: string[] = [];
@@ -129,10 +176,14 @@ export async function indexStories(
       removed.push(id);
       continue;
     }
-    const chunks = storyChunks(
-      String(story.title || ''),
-      String(story.body || ''),
-    );
+    // For audio-only stories, append the File transcript to the indexed text so
+    // the content of recordings is reachable via semantic search.
+    const transcript = audioTranscripts.get(id) ?? '';
+    const bodyText = String(story.body || '');
+    const textForIndexing = transcript
+      ? `${bodyText}\n${transcript}`.trim()
+      : bodyText;
+    const chunks = storyChunks(String(story.title || ''), textForIndexing);
     chunks.forEach((text, chunk) =>
       items.push({
         user: String(story.user),

@@ -3,6 +3,7 @@ import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import File from '../../src/module/database/model/file';
 import {
   memoryHasVoiceRecording,
+  readStoredAudioTranscript,
   transcribeMemoryAudio,
 } from '../../src/services/memory-audio-transcripts';
 import {
@@ -72,5 +73,76 @@ describe('memory audio transcripts', () => {
     expect(await memoryHasVoiceRecording(userId, [{_id: voice}])).toBe(true);
     expect(await memoryHasVoiceRecording(userId, [photo])).toBe(false);
     expect(await memoryHasVoiceRecording(userId, [])).toBe(false);
+  });
+});
+
+describe('readStoredAudioTranscript', () => {
+  beforeAll(connectTestDatabase);
+  afterEach(clearTestDatabase);
+  afterAll(closeTestDatabase);
+
+  async function createTranscribedFile(
+    transcript: string,
+    type = 'audio/mp4',
+    user = userId,
+  ) {
+    const file = await File.create({
+      name: `file-${new Types.ObjectId()}`,
+      type,
+      size: 10,
+      user,
+      provider: 's3',
+      transcription: {full_text: transcript, segments: []},
+    });
+    return file.id as string;
+  }
+
+  it('returns the stored transcript text for an audio file', async () => {
+    const fileId = await createTranscribedFile(
+      'I went for a walk in the park.',
+    );
+    const result = await readStoredAudioTranscript(userId, [fileId]);
+    expect(result).toBe('I went for a walk in the park.');
+  });
+
+  it('returns empty string when no audio attachments are present', async () => {
+    expect(await readStoredAudioTranscript(userId, [])).toBe('');
+  });
+
+  it('returns empty string for an audio file that has not been transcribed', async () => {
+    const fileId = await createFile('audio/mp4');
+    expect(await readStoredAudioTranscript(userId, [fileId])).toBe('');
+  });
+
+  it('ignores image and video attachments', async () => {
+    const photo = await createFile('image/png');
+    const doc = await createFile('application/pdf');
+    expect(await readStoredAudioTranscript(userId, [photo, doc])).toBe('');
+  });
+
+  it("never reads another member's transcript", async () => {
+    const theirs = await createTranscribedFile(
+      'Secret.',
+      'audio/mp4',
+      new Types.ObjectId().toString(),
+    );
+    expect(await readStoredAudioTranscript(userId, [theirs])).toBe('');
+  });
+
+  it('truncates to maxChars', async () => {
+    const fileId = await createTranscribedFile('a'.repeat(2000));
+    const result = await readStoredAudioTranscript(userId, [fileId], {
+      maxChars: 10,
+    });
+    expect(result).toHaveLength(11); // 10 chars + '…'
+    expect(result).toMatch(/^a{10}…$/);
+  });
+
+  it('joins transcripts from multiple audio files', async () => {
+    const first = await createTranscribedFile('First clip.');
+    const second = await createTranscribedFile('Second clip.');
+    const result = await readStoredAudioTranscript(userId, [first, second]);
+    expect(result).toContain('First clip.');
+    expect(result).toContain('Second clip.');
   });
 });
