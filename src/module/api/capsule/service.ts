@@ -60,6 +60,30 @@ function assertSchedulable(capsule: {
   }
 }
 
+/**
+ * A delivered capsule is in its recipients' hands (external recipients read
+ * the sender's copy live), and a received capsule is someone else's message:
+ * neither may be edited, unscheduled or sent again.
+ */
+function assertChangeable(capsule: {
+  status?: string;
+  delivery_started_at?: Date | null;
+}): void {
+  if (capsule.delivery_started_at) {
+    throw new BadRequestException(
+      'This capsule is being delivered right now and can no longer be changed',
+    );
+  }
+  if (capsule.status === 'delivered') {
+    throw new BadRequestException(
+      'This capsule has already been delivered and can no longer be changed',
+    );
+  }
+  if (capsule.status === 'received') {
+    throw new BadRequestException("A capsule you received can't be changed");
+  }
+}
+
 export async function createCapsule(
   payload: CapsuleMutationPayload,
   user_id: string,
@@ -262,6 +286,7 @@ export async function updateCapsule(
         session,
       );
       if (!current) throw new NotFoundException('Capsule not found');
+      assertChangeable(current);
       const nextStatus = payload.status ?? current.status;
       const startsScheduling =
         current.status !== 'scheduled' && nextStatus === 'scheduled';
@@ -332,6 +357,7 @@ export async function scheduleCapsule(id: string, userId: string) {
         session,
       );
       if (!current) throw new NotFoundException('Capsule not found');
+      assertChangeable(current);
       if (current.status !== 'scheduled') {
         await acquireUsageSlot(
           userId,
@@ -450,7 +476,10 @@ export async function deleteCapsule(id: string, user: string) {
       if (!capsule) {
         throw new NotFoundException('Capsule not found');
       }
-      await applyUsageDelta(user, 'time_capsule_count', -1, session);
+      // Received capsules are not counted (see reconcileUsageCounts).
+      if (capsule.status !== 'received') {
+        await applyUsageDelta(user, 'time_capsule_count', -1, session);
+      }
       if (capsule.status === 'scheduled') {
         await applyUsageDelta(user, 'timed_message_count', -1, session);
       }

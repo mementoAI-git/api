@@ -55,6 +55,8 @@ export interface ICapsule {
   memories?: string[];
   style?: ICapsuleStyle;
   status: string; // draft scheduled delivered failed pause received
+  /** Set by the reveal worker while it delivers; cleared when it finishes. */
+  delivery_started_at?: Date | null;
   viewed_at?: Date;
   /** True when the sender account was purged after delivery. */
   sender_anonymized?: boolean;
@@ -127,6 +129,7 @@ const capsule = new Schema<ICapsule>(
       headerColor: String,
     },
     status: String,
+    delivery_started_at: {type: Date, default: null},
     viewed_at: Date,
     sender_anonymized: {type: Boolean, default: false},
     sender_anonymized_at: {type: Date, default: null},

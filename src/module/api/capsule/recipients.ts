@@ -66,11 +66,10 @@ export async function normalizeCapsuleRecipients(
       if (!beneficiary) {
         if (seenEmails.has(email)) continue;
         seenEmails.add(email);
+        // Never take linked_user_id from the client: it decides whose
+        // account receives the capsule. Only a connection (above) links one.
         snapshots.push({
           recipient_id: canonical?.recipient_id || randomUUID(),
-          ...(canonical?.linked_user_id && {
-            linked_user_id: canonical.linked_user_id,
-          }),
           email,
           ...(canonical?.display_name?.trim() && {
             display_name: canonical.display_name.trim(),
