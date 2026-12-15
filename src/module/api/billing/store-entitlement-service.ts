@@ -10,6 +10,11 @@ import type {ISubscription} from '../../database/model/subscription';
 import type {HydratedDocument} from 'mongoose';
 import {providerIsPaying} from './access';
 import {
+  payingPolarPlan,
+  payingStorePlan,
+  storeSubscriptionStatus,
+} from './provider-plans';
+import {
   storeIdentifierKey,
   uniqueStoreAliases,
   type StoreSubscriptionSnapshot,
@@ -20,22 +25,6 @@ interface ApplyStoreSnapshotOptions {
   userId: string;
   notificationEventId?: string;
   retryCount?: number;
-}
-
-function subscriptionStatus(snapshot: StoreSubscriptionSnapshot) {
-  if (snapshot.entitlementStatus === 'paused') return 'paused' as const;
-  if (
-    snapshot.entitlementStatus === 'grace_period' ||
-    snapshot.entitlementStatus === 'past_due'
-  ) {
-    return 'past_due' as const;
-  }
-  if (snapshot.entitlementStatus === 'cancelled_pending_expiry') {
-    return 'cancelled' as const;
-  }
-  return snapshot.entitlementActive
-    ? ('active' as const)
-    : ('cancelled' as const);
 }
 
 async function resolveChain(
@@ -200,27 +189,37 @@ export async function applyStoreSubscriptionSnapshot({
           billingAccount.tier === 'free' ||
           !providerIsPaying(billingAccount);
         if (providerCanMutate) {
+          const fields: Partial<ISubscription> = {
+            tier: snapshot.entitlementActive ? 'pro' : 'free',
+            status: storeSubscriptionStatus(
+              snapshot.entitlementStatus,
+              snapshot.entitlementActive,
+            ),
+            payment_provider: snapshot.provider,
+            billing_interval: snapshot.billingInterval,
+            current_period_start: snapshot.purchaseDate,
+            current_period_end: snapshot.expiresAt,
+            provider_subscription_id: snapshot.transactionId,
+            provider_modified_at: snapshot.providerModifiedAt,
+            cancel_at_period_end:
+              snapshot.entitlementStatus === 'cancelled_pending_expiry' ||
+              snapshot.autoRenewEnabled === false,
+            ended_at: snapshot.entitlementActive ? null : snapshot.expiresAt,
+          };
+          // When this store plan is no longer paid for, a plan the member
+          // still pays for elsewhere (Polar, or the other store) decides.
+          const replacement = providerIsPaying(fields as ISubscription)
+            ? null
+            : (payingPolarPlan(billingAccount?.toObject() ?? null) ??
+              (await payingStorePlan(userId, session)));
           result = await Subscription.findOneAndUpdate(
             {user_id: userId},
             {
               $setOnInsert: {user_id: userId},
               $set: {
                 has_used_trial: true,
-                tier: snapshot.entitlementActive ? 'pro' : 'free',
-                status: subscriptionStatus(snapshot),
-                payment_provider: snapshot.provider,
-                billing_interval: snapshot.billingInterval,
-                current_period_start: snapshot.purchaseDate,
-                current_period_end: snapshot.expiresAt,
-                provider_subscription_id: snapshot.transactionId,
-                provider_modified_at: snapshot.providerModifiedAt,
                 currency: 'USD',
-                cancel_at_period_end:
-                  snapshot.entitlementStatus === 'cancelled_pending_expiry' ||
-                  snapshot.autoRenewEnabled === false,
-                ended_at: snapshot.entitlementActive
-                  ? null
-                  : snapshot.expiresAt,
+                ...(replacement ?? fields),
               },
             },
             {upsert: true, new: true, session},

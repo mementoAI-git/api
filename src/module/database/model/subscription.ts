@@ -12,6 +12,20 @@ export type BillingInterval = 'monthly' | 'annual' | 'lifetime' | null;
 export type PaymentProvider = 'paystack' | 'polar' | 'apple' | 'google';
 export type SubscriptionCurrency = 'USD' | 'NGN';
 
+export interface PolarSubscriptionSnapshot {
+  tier: 'pro' | 'legacy' | null;
+  billing_interval: BillingInterval | null;
+  status: 'active' | 'trialing' | 'past_due' | 'cancelled' | 'paused';
+  cancel_at_period_end: boolean;
+  ended_at: Date | null;
+  modified_at: Date | null;
+  cancelled_at: Date | null;
+  current_period_start: Date | null;
+  current_period_end: Date | null;
+  trial_ends_at: Date | null;
+  provider_customer_id: string | null;
+}
+
 export interface ISubscription {
   user_id: string;
   store_account_token: string;
@@ -28,6 +42,12 @@ export interface ISubscription {
   cancel_at_period_end?: boolean;
   ended_at?: Date | null;
   provider_modified_at?: Date | null;
+  /**
+   * The latest snapshot of each Polar subscription, by Polar subscription id.
+   * A member can have more than one (an old one revoked late, or a second
+   * checkout); the top-level fields describe the one that decides access.
+   */
+  polar_subscriptions?: Record<string, PolarSubscriptionSnapshot> | null;
   payment_provider?: PaymentProvider | null;
   provider_customer_id?: string | null;
   provider_subscription_id?: string | null;
@@ -75,6 +95,7 @@ const subscription = new Schema<ISubscription>(
     cancel_at_period_end: {type: Boolean, default: false},
     ended_at: {type: Date, default: null},
     provider_modified_at: {type: Date, default: null},
+    polar_subscriptions: {type: Schema.Types.Mixed, default: null},
     payment_provider: {
       type: String,
       enum: ['paystack', 'polar', 'apple', 'google', null],
