@@ -1,3 +1,6 @@
+// Tests never read the local .env: it can hold production keys (Polar, mail,
+// database). CI has no .env, so this also keeps local runs matching CI.
+process.env.DOTENV_CONFIG_PATH = '.env.test-none';
 process.env.NODE_ENV = 'test';
 // Billing tests must not inherit the staging entitlement from a local .env.
 process.env.STAGING_AUTO_PRO = 'false';
