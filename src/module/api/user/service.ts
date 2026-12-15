@@ -36,6 +36,7 @@ import {
 import File from '../../database/model/file';
 import PendingInsight from '../../database/model/pending-insight';
 import * as storage from '../../../services/storage';
+import {revokeAllSessions, revokeOtherSessions} from '../auth/session-service';
 import speakeasy from 'speakeasy';
 import Qr from 'qrcode';
 import {z} from 'zod';
@@ -96,7 +97,11 @@ const onboardingTrailerSchema = z.object({
   intent_id: z.string().min(1),
 });
 
-export async function setPassword(payload: ISetPassword, user_id: string) {
+export async function setPassword(
+  payload: ISetPassword,
+  user_id: string,
+  currentSessionId?: string,
+) {
   const {new_password} = payload;
   const currentPassword = payload.current_password || payload.old_password;
   const user = await User.findById(user_id);
@@ -113,7 +118,12 @@ export async function setPassword(payload: ISetPassword, user_id: string) {
   }
 
   const password = await hashPassword(new_password);
-  await user.updateOne({password});
+  // A new password must end every other sign-in, as a reset does; this
+  // device stays signed in.
+  await user.updateOne({password, refresh_token: null, refresh_tokens: []});
+  if (currentSessionId) await revokeOtherSessions(user_id, currentSessionId);
+  else await revokeAllSessions(user_id);
+  await invalidateSecurityState(user_id);
   notifyInBackground('security.password_changed', () =>
     mail.sendSecurityAlert({
       email: user.email,
@@ -131,14 +141,17 @@ export async function getProfile(user_id: string) {
     throw new NotFoundException('User not found', null);
   }
 
-  const pending_insights_count = await PendingInsight.countDocuments({
-    user: user_id,
-  });
+  const [pending_insights_count, passwordSet] = await Promise.all([
+    PendingInsight.countDocuments({user: user_id}),
+    // The public select leaves the hash out; only whether one exists is sent.
+    User.exists({_id: user_id, password: {$nin: [null, '']}}),
+  ]);
 
   return {
     message: 'User profile retrieved successfully',
     data: {
       ...toPublicUser(user),
+      has_password: Boolean(passwordSet),
       pending_insights_count,
     },
   };
@@ -425,6 +438,13 @@ export async function setup2FA(user_id: string) {
   if (!user) {
     throw new NotFoundException('User not found');
   }
+  // Replacing the secret while 2FA is on would break the authenticator app
+  // already paired with it, and the member could no longer sign in.
+  if (user.two_factor?.enabled) {
+    throw new BadRequestException(
+      'Two-factor authentication is already on. Turn it off first to set it up again.',
+    );
+  }
 
   const secret = speakeasy.generateSecret({
     name: `Memento (${user.email})`,
@@ -476,28 +496,62 @@ export async function verifyTOTP({token}: IVerifyTOTP, user_id: string) {
   return {data: {verified}, message: 'Verification successful'};
 }
 
-export async function disable2FA(user_id: string) {
+export async function disable2FA(
+  user_id: string,
+  proof: {code?: string; password?: string},
+) {
   const user = await User.findById(user_id);
   if (!user) {
     throw new NotFoundException('User not found');
   }
 
-  const wasEnabled = Boolean(user.two_factor?.enabled);
+  if (!user.two_factor?.enabled) {
+    throw new BadRequestException('Two-factor authentication is not enabled.');
+  }
+
+  const {code, password} = proof;
+  if (!code && !password) {
+    throw new BadRequestException(
+      'Enter your authenticator code or account password to continue.',
+    );
+  }
+
+  if (code) {
+    const verified = speakeasy.totp.verify({
+      secret: user.two_factor.secret,
+      encoding: 'base32',
+      token: code,
+    });
+    if (!verified) {
+      throw new BadRequestException(
+        'That code is incorrect. Enter the 6-digit code from your authenticator app.',
+      );
+    }
+  } else if (password) {
+    if (!user.password) {
+      throw new BadRequestException(
+        'Your account has no password. Use your authenticator code instead.',
+      );
+    }
+    const isMatch = await bcrypt.compare(String(password), `${user.password}`);
+    if (!isMatch) {
+      throw new BadRequestException('Incorrect password.');
+    }
+  }
+
   await user.updateOne({
     two_factor: {
       enabled: false,
       secret: null,
     },
   });
-  if (wasEnabled) {
-    notifyInBackground('security.two_factor_disabled', () =>
-      mail.sendSecurityAlert({
-        email: user.email,
-        name: user.first_name,
-        event: 'two_factor_disabled',
-      }),
-    );
-  }
+  notifyInBackground('security.two_factor_disabled', () =>
+    mail.sendSecurityAlert({
+      email: user.email,
+      name: user.first_name,
+      event: 'two_factor_disabled',
+    }),
+  );
 
   return {data: null, message: '2FA disabled successfully'};
 }

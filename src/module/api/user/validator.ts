@@ -6,8 +6,16 @@ export default {
     body('new_password')
       .notEmpty()
       .withMessage('New Password is required')
-      .isLength({min: 6})
-      .withMessage('New Password must be at least 6 characters'),
+      .isStrongPassword({
+        minLength: 8,
+        minLowercase: 1,
+        minUppercase: 1,
+        minNumbers: 1,
+        minSymbols: 1,
+      })
+      .withMessage(
+        'Password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol',
+      ),
     body('current_password').optional().isString(),
     body('old_password').optional().isString(),
     body().custom((_value, {req}) => {

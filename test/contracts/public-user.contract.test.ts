@@ -52,6 +52,7 @@ describe('public user contract', () => {
       providers: ['password'],
       preferences: {communication_style: 'friendly'},
       two_factor: {enabled: true},
+      has_password: true,
       passkeys: [
         {
           credential_id: 'credential-id',
@@ -62,6 +63,9 @@ describe('public user contract', () => {
     });
     for (const key of sensitiveKeys) expect(dto).not.toHaveProperty(key);
     expect(dto.two_factor).not.toHaveProperty('secret');
+    expect(toPublicUser({_id: user.id, email: user.email}).has_password).toBe(
+      false,
+    );
     expect(dto.passkeys?.[0]).not.toHaveProperty('public_key');
     expect(dto.passkeys?.[0]).not.toHaveProperty('counter');
   });
@@ -94,6 +98,8 @@ describe('public user contract', () => {
       email: user.email,
       primary_conversation_id: null,
       two_factor: {enabled: true},
+      // The fixture has a password hash; only the flag may be sent.
+      has_password: true,
       passkeys: [{credential_id: 'credential-id', device_name: 'Laptop'}],
       pending_insights_count: 0,
     });

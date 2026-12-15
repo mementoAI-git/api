@@ -25,6 +25,8 @@ export type PublicUser = {
   preferences: Record<string, unknown>;
   verified: boolean;
   two_factor: {enabled: boolean};
+  /** True when the account can sign in with a password (never the hash). */
+  has_password: boolean;
   passkeys: PublicPasskey[];
   banner?: string | null;
   banner_preset?: number;
@@ -160,6 +162,8 @@ export function toPublicUser(input: unknown): PublicUser {
     preferences: recordValue(source.preferences),
     verified: source.verified === true,
     two_factor: {enabled: twoFactor.enabled === true},
+    has_password:
+      typeof source.password === 'string' && source.password.length > 0,
     passkeys,
     banner: nullableStringValue(source.banner),
     banner_preset: numberValue(source.banner_preset),

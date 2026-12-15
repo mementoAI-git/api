@@ -615,8 +615,32 @@ const usersDocs = {
     delete: {
       tags: ['Users'],
       summary: 'Disable 2FA',
-      description: 'Disable two-factor authentication for the user',
+      description:
+        'Disable two-factor authentication. Requires either the current authenticator code or the account password as proof of identity.',
       security: [{bearerAuth: []}],
+      requestBody: {
+        required: true,
+        content: {
+          'application/json': {
+            schema: {
+              type: 'object',
+              properties: {
+                code: {
+                  type: 'string',
+                  description: '6-digit TOTP code from the authenticator app',
+                  example: '123456',
+                },
+                password: {
+                  type: 'string',
+                  description:
+                    'Account password (not available for OAuth-only accounts)',
+                  example: 'MyP@ssw0rd',
+                },
+              },
+            },
+          },
+        },
+      },
       responses: {
         200: {
           description: '2FA disabled successfully',
@@ -630,14 +654,18 @@ const usersDocs = {
                     type: 'string',
                     example: '2FA disabled successfully',
                   },
-                  data: {
-                    type: 'object',
-                    properties: {
-                      enabled: {type: 'boolean', example: false},
-                    },
-                  },
+                  data: {type: 'object', nullable: true, example: null},
                 },
               },
+            },
+          },
+        },
+        400: {
+          description:
+            'Missing or invalid proof (wrong code, wrong password, or no password set)',
+          content: {
+            'application/json': {
+              schema: {$ref: '#/components/schemas/Error'},
             },
           },
         },
