@@ -47,6 +47,7 @@ describe('6-digit OTP authentication', () => {
     vi.spyOn(redis, 'set').mockResolvedValue('OK' as any);
     // A wrong address counts as a failed attempt for that address.
     vi.spyOn(redis, 'incr').mockResolvedValue(1 as any);
+    vi.spyOn(redis, 'decr').mockResolvedValue(0 as any);
     vi.spyOn(redis, 'expire').mockResolvedValue(1 as any);
     vi.spyOn(redis, 'get').mockResolvedValue(
       JSON.stringify({

@@ -92,6 +92,12 @@ export class UnprocessableContent extends ServiceError {
   }
 }
 
+export class ConflictException extends ServiceError {
+  constructor(message = 'Conflict', data?: any) {
+    super(message, StatusCodes.CONFLICT, data, 'failed');
+  }
+}
+
 export class SessionTimeout extends ServiceError {
   constructor(message = 'Session expired', data?: any) {
     super(message, 440, data, 'failed');

@@ -121,8 +121,11 @@ class OtpService {
     type: OtpType,
     email?: string,
   ): Promise<OtpVerifyResult> {
-    if (isNumericCode(code)) {
-      if (!email || (await this.isLocked(type, email))) return {valid: false};
+    const numeric = isNumericCode(code);
+    if (numeric) {
+      if (!email || !(await this.takeAttempt(type, email))) {
+        return {valid: false};
+      }
     }
     const key = this.buildKey(type, code);
     const dataStr = await redis.get(key);
@@ -134,9 +137,10 @@ class OtpService {
       !data ||
       (email && data.email && data.email.toLowerCase() !== email.toLowerCase())
     ) {
-      if (isNumericCode(code) && email) await this.recordFailure(type, email);
+      // The attempt taken above stays counted as a failure.
       return {valid: false};
     }
+    if (numeric && email) await this.refundAttempt(type, email);
 
     // Check if already used - return success but flag it
     if (data.used) {
@@ -158,16 +162,20 @@ class OtpService {
   ): Promise<OtpVerifyResult> {
     const key = this.buildKey(type, code);
     if (isNumericCode(code)) {
+      // Claim the guess before looking: a locked-out guess learns nothing.
+      if (email && !(await this.takeAttempt(type, email))) {
+        return {valid: false};
+      }
       const stored = await redis.get(key);
       const data: OtpData | null = stored
         ? JSON.parse(stored.toString())
         : null;
       if (email) {
-        if (await this.isLocked(type, email)) return {valid: false};
+        // Peek before deleting so a guess never burns someone else's code.
         if (!data || data.email.toLowerCase() !== email.toLowerCase()) {
-          await this.recordFailure(type, email);
           return {valid: false};
         }
+        await this.refundAttempt(type, email);
       } else if (!data?.checked) {
         return {valid: false};
       }
@@ -188,23 +196,35 @@ class OtpService {
     if (!stored) return;
     const data: OtpData = JSON.parse(stored.toString());
     data.checked = true;
-    await redis.set(key, JSON.stringify(data), {KEEPTTL: true});
+    // XX: only if the code still exists. A reset that consumed it since the
+    // read above must not bring it back (KEEPTTL on a new key never expires).
+    await redis.set(key, JSON.stringify(data), {
+      condition: 'XX',
+      KEEPTTL: true,
+    });
   }
 
   private failureKey(type: OtpType, email: string): string {
     return `${OTP_PREFIX}fail:${type}:${email.toLowerCase()}`;
   }
 
-  private async isLocked(type: OtpType, email: string): Promise<boolean> {
-    const count = Number(await redis.get(this.failureKey(type, email)));
-    return count >= MAX_CODE_FAILURES;
-  }
-
-  /** Counts a wrong code for an address; the count lasts as long as a code. */
-  private async recordFailure(type: OtpType, email: string): Promise<void> {
+  /**
+   * Claims one guess for an address before its code is looked at, and says
+   * whether it may go ahead. Counting first (INCR is atomic) means guesses
+   * sent at the same time cannot all pass a check made before any of them
+   * was counted: at most MAX_CODE_FAILURES are ever evaluated. The count
+   * lasts as long as a code.
+   */
+  private async takeAttempt(type: OtpType, email: string): Promise<boolean> {
     const key = this.failureKey(type, email);
     const count = await redis.incr(key);
     if (count === 1) await redis.expire(key, OTP_CONFIG[type].ttl);
+    return count <= MAX_CODE_FAILURES;
+  }
+
+  /** Gives back the guess taken for a code that turned out to be right. */
+  private async refundAttempt(type: OtpType, email: string): Promise<void> {
+    await redis.decr(this.failureKey(type, email));
   }
 
   /**
@@ -224,8 +244,12 @@ class OtpService {
     const data: OtpData = JSON.parse(dataStr.toString());
     data.used = true;
 
-    // Update with KEEPTTL to preserve the original expiration
-    await redis.set(key, JSON.stringify(data), {KEEPTTL: true});
+    // Keep the original expiry, and only if the code still exists: a
+    // delete since the read above must not recreate it without a TTL.
+    await redis.set(key, JSON.stringify(data), {
+      condition: 'XX',
+      KEEPTTL: true,
+    });
   }
 
   /**

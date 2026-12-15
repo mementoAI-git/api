@@ -189,7 +189,14 @@ export default {
       .isInt({min: 1})
       .withMessage('Level must be a positive integer')
       .toInt(),
-    body('title').optional().isString().withMessage('Title must be a string'),
+    body('title')
+      .optional()
+      .isString()
+      .withMessage('Title must be a string')
+      .bail()
+      .trim()
+      .notEmpty()
+      .withMessage('Title is required'),
     body('body').optional().isString().withMessage('Body must be a string'),
     body('visibility')
       .optional()

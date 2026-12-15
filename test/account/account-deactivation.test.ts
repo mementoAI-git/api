@@ -163,7 +163,7 @@ describe('account deactivation grace period', () => {
 
     await expect(
       login({email: user.email, password: 'wrong'} as never),
-    ).rejects.toThrow('Incorrect password');
+    ).rejects.toThrow('Incorrect email or password');
 
     const stored = await User.findById(user.id).lean().orFail();
     expect(stored.deleted).toBe(true);

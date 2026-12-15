@@ -6,7 +6,7 @@ import {createUserFixture, issueLegacyAccessToken} from '../helpers/factories';
 import {
   clearTestDatabase,
   closeTestDatabase,
-  connectTestDatabase,
+  connectTestReplicaSet,
 } from '../helpers/database';
 import Beneficiary from '../../src/module/database/model/beneficiary';
 import Memory from '../../src/module/database/model/memory';
@@ -18,7 +18,7 @@ vi.mock('../../src/module/api/people/talk-generator', () => ({
 let server: Server;
 let base: string;
 beforeAll(async () => {
-  await connectTestDatabase();
+  await connectTestReplicaSet();
   const app = express();
   app.use(express.json());
   app.use('/api/people', routes);

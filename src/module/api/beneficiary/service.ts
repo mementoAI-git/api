@@ -13,6 +13,7 @@ import {
 import {IPagination} from '../../../utils/interface';
 import {
   BadRequestException,
+  ForbiddenException,
   NotFoundException,
   UnauthorizedException,
 } from '../../../utils/service-error';
@@ -65,7 +66,6 @@ export async function create(payload: CreateBeneficiaryBody, user_id: string) {
           ? 'This person is already one of your connections'
           : 'This person has already been invited',
       );
-    await acquireUsageSlot(user_id, 'beneficiary_count', 2, 'beneficiaries');
     Object.assign(beneficiary, {
       name,
       relationship,
@@ -73,25 +73,36 @@ export async function create(payload: CreateBeneficiaryBody, user_id: string) {
       status: 'pending',
       due_at: dayjs().add(3, 'days').toDate(),
     });
+    // Take the slot and restore the row together, like a new invite below:
+    // a reconcile in between would count the row as removed and drop the slot.
+    const restoreSession = await mongoose.startSession();
     try {
-      const restored = await Beneficiary.findOneAndUpdate(
-        {_id: beneficiary.id, status: 'removed'},
-        {
-          $set: {
-            name,
-            relationship,
-            access_scope,
-            status: 'pending',
-            due_at: beneficiary.due_at,
+      await restoreSession.withTransaction(async () => {
+        await acquireUsageSlot(
+          user_id,
+          'beneficiary_count',
+          2,
+          'beneficiaries',
+          restoreSession,
+        );
+        const restored = await Beneficiary.findOneAndUpdate(
+          {_id: beneficiary.id, status: 'removed'},
+          {
+            $set: {
+              name,
+              relationship,
+              access_scope,
+              status: 'pending',
+              due_at: beneficiary.due_at,
+            },
           },
-        },
-        {new: true},
-      );
-      if (!restored)
-        throw new BadRequestException('Connection has already been invited');
-    } catch (error) {
-      await applyUsageDelta(user_id, 'beneficiary_count', -1);
-      throw error;
+          {new: true, session: restoreSession},
+        );
+        if (!restored)
+          throw new BadRequestException('Connection has already been invited');
+      });
+    } finally {
+      await restoreSession.endSession();
     }
     if ((await mail.sendBeneficiaryInvite(beneficiary)) === true) {
       await invitationDelivered(beneficiary, Boolean(user));
@@ -234,7 +245,11 @@ export async function del(id: string, user_id: string) {
       if (!beneficiary) {
         throw new NotFoundException('Connection not found');
       }
-      await applyUsageDelta(user_id, 'beneficiary_count', -1, session);
+      // A removed connection (People disconnect) no longer holds a slot:
+      // disconnect already reconciled the counter without it.
+      if (beneficiary.status !== 'removed') {
+        await applyUsageDelta(user_id, 'beneficiary_count', -1, session);
+      }
     });
   } finally {
     await session.endSession();
@@ -358,6 +373,8 @@ export async function getInvite(id: string) {
     'benefactor',
     'first_name last_name email picture picture_url',
   );
+  // A cancelled invite is deleted; its link must say so, not fail with 500.
+  if (!beneficiary) throw new NotFoundException(INVITE_UNAVAILABLE);
   if (beneficiary.status !== 'pending') {
     throw new BadRequestException(`Invite has been ${beneficiary.status}`);
   }
@@ -368,15 +385,31 @@ export async function getInvite(id: string) {
   return {message: 'Invite retrieved successfully', data: beneficiary};
 }
 
-export async function acceptInvite(payload: IAcceptInivite) {
+const INVITE_UNAVAILABLE = 'This invitation is no longer available';
+
+export async function acceptInvite(
+  payload: IAcceptInivite,
+  signedInUserId: string | null = null,
+) {
   const {invite_id, first_name, last_name, dob} = payload;
 
   const beneficiary = await Beneficiary.findById(invite_id);
+  if (!beneficiary) throw new NotFoundException(INVITE_UNAVAILABLE);
   if (beneficiary.status !== 'pending') {
     throw new BadRequestException(`Invite has been ${beneficiary.status}`);
   }
 
   const {email} = beneficiary;
+  // Whoever is signed in must be the person invited: otherwise another
+  // account holding the link would connect the invitee without them.
+  if (signedInUserId) {
+    const signedIn = await User.findById(signedInUserId).select('email').lean();
+    if (!compareStrings(signedIn?.email ?? '', email)) {
+      throw new ForbiddenException(
+        'This invitation was sent to a different email address. Log out, then open the link again to accept it.',
+      );
+    }
+  }
   let token: string | null = null;
 
   let user = await User.findOne({email});
@@ -436,5 +469,5 @@ export async function acceptInvite(payload: IAcceptInivite) {
     });
   });
 
-  return {message: 'Invite retrieved successfully', data: {token}};
+  return {message: 'Invitation accepted', data: {token}};
 }

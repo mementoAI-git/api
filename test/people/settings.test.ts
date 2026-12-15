@@ -1,6 +1,6 @@
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {
-  connectTestDatabase,
+  connectTestReplicaSet,
   clearTestDatabase,
   closeTestDatabase,
 } from '../helpers/database';
@@ -18,7 +18,7 @@ import * as people from '../../src/module/api/people/service';
 import {findReadableMemory} from '../../src/module/api/memory/access';
 import {assertConnection} from '../../src/module/api/people/connection';
 describe('People connection settings', () => {
-  beforeAll(connectTestDatabase);
+  beforeAll(connectTestReplicaSet);
   afterEach(clearTestDatabase);
   afterAll(closeTestDatabase);
   async function pair() {

@@ -58,8 +58,16 @@ export default {
     body('password')
       .notEmpty()
       .withMessage('Password is required')
-      .isLength({min: 6})
-      .withMessage('Password must be at least 6 characters'),
+      .isStrongPassword({
+        minLength: 8,
+        minLowercase: 1,
+        minUppercase: 1,
+        minNumbers: 1,
+        minSymbols: 1,
+      })
+      .withMessage(
+        'Password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol',
+      ),
     body('delivery')
       .optional()
       .isIn(['link', 'code'])
@@ -143,8 +151,16 @@ export default {
     body('password')
       .notEmpty()
       .withMessage('Password is required')
-      .isStrongPassword()
-      .withMessage('Password must be strong'),
+      .isStrongPassword({
+        minLength: 8,
+        minLowercase: 1,
+        minUppercase: 1,
+        minNumbers: 1,
+        minSymbols: 1,
+      })
+      .withMessage(
+        'Password must be at least 8 characters and include uppercase, lowercase, a number, and a symbol',
+      ),
   ],
   refreshToken: [
     body('refresh_token').notEmpty().withMessage('Refresh token is required'),

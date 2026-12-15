@@ -75,7 +75,10 @@ export async function acceptInvite(
 ) {
   try {
     validateRequest(req);
-    const {message, data} = await service.acceptInvite(req.body);
+    const {message, data} = await service.acceptInvite(
+      req.body,
+      req.auth?.id ?? null,
+    );
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
     next(error);
