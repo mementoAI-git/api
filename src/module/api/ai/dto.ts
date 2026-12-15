@@ -272,6 +272,27 @@ export const voiceCallRecordingSchema = z.object({
     }),
 });
 
+// Rename conversation
+export const renameConversationSchema = z.object({
+  params: z.strictObject({
+    id: mongoIdSchema,
+  }),
+  body: z.strictObject({
+    title: z
+      .string()
+      .trim()
+      .min(1, 'Title is required')
+      .max(200, 'Title is too long'),
+  }),
+});
+
+// Delete conversation
+export const deleteConversationSchema = z.object({
+  params: z.strictObject({
+    id: mongoIdSchema,
+  }),
+});
+
 // Type exports
 export type PromptBody = z.infer<typeof promptSchema>['body'];
 export type StartConversationBody = z.infer<
@@ -303,3 +324,12 @@ export const spokenReplySchema = z.object({
 export type VoiceCallRecordingBody = z.infer<
   typeof voiceCallRecordingSchema
 >['body'];
+export type RenameConversationParams = z.infer<
+  typeof renameConversationSchema
+>['params'];
+export type RenameConversationBody = z.infer<
+  typeof renameConversationSchema
+>['body'];
+export type DeleteConversationParams = z.infer<
+  typeof deleteConversationSchema
+>['params'];

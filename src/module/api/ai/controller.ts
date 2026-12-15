@@ -727,3 +727,36 @@ export async function getSpokenReply(
     res.off('close', onClose);
   }
 }
+
+export async function renameConversation(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await service.renameConversation(
+      String(req.params.id),
+      req.body.title,
+      req.auth.id,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function deleteConversation(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await service.deleteConversation(
+      String(req.params.id),
+      req.auth.id,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}

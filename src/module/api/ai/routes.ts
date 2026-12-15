@@ -183,4 +183,18 @@ router.get(
   ctrl.getAiPromptGovernanceStatus,
 );
 
+router.patch(
+  '/conversation/:id/rename',
+  gaurd,
+  validate(dto.renameConversationSchema),
+  ctrl.renameConversation,
+);
+
+router.delete(
+  '/conversation/:id',
+  gaurd,
+  validate(dto.deleteConversationSchema),
+  ctrl.deleteConversation,
+);
+
 export default router;

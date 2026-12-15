@@ -2284,3 +2284,60 @@ export async function getSpokenReply(
     data: await synthesizeSpokenReply(text, voiceName, signal),
   };
 }
+
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+  userId: string,
+) {
+  const conversation = await Memory.findOne({
+    _id: conversationId,
+    user: userId,
+    type: 'conversation',
+    status: {$ne: 'deleted'},
+  });
+  if (!conversation) {
+    throw new NotFoundException('Conversation not found');
+  }
+  conversation.title = title;
+  await conversation.save();
+  return {
+    message: 'Conversation renamed successfully',
+    data: {_id: conversation._id, title: conversation.title},
+  };
+}
+
+export async function deleteConversation(
+  conversationId: string,
+  userId: string,
+) {
+  const conversation = await Memory.findOne({
+    _id: conversationId,
+    user: userId,
+    type: 'conversation',
+    status: {$ne: 'deleted'},
+  });
+  if (!conversation) {
+    throw new NotFoundException('Conversation not found');
+  }
+
+  // If this is the user's primary conversation, clear it
+  await User.updateOne(
+    {_id: userId, primary_conversation_id: conversationId},
+    {$set: {primary_conversation_id: null}},
+  );
+
+  // Soft-delete the conversation
+  await Memory.updateOne(
+    {_id: conversationId},
+    {$set: {status: 'deleted', deleted_at: new Date()}},
+  );
+
+  // Delete associated messages
+  await Message.deleteMany({memory: conversationId, user: userId});
+
+  return {
+    message: 'Conversation deleted successfully',
+    data: {_id: conversationId},
+  };
+}
