@@ -22,6 +22,8 @@
     "lint": "gts lint",
     "test": "vitest run --sequence.concurrent=false",
     "test:watch": "vitest",
+    "test:tear": "cd test/tear && tear test --runs 200",
+    "tear:redis": "docker start tear-redis 2>/dev/null || docker run -d --name tear-redis -p 127.0.0.1:6391:6379 redis:8-alpine redis-server --save '' --appendonly no",
     "test:explore": "vitest run test/prompt",
     "test:referrals": "vitest run test/referrals",
     "referrals:indexes": "ts-node src/module/database/migrations/referral-indexes.ts",
@@ -63,6 +65,7 @@
   "author": "Frank",
   "license": "MIT",
   "devDependencies": {
+    "@anomaly/tear": "^0.3.1",
     "@types/archiver": "^8.0.0",
     "@types/bcrypt": "^5.0.2",
     "@types/compression": "^1.7.5",
