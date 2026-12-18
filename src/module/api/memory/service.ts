@@ -680,8 +680,15 @@ export async function getConversationMemories(
   return {data, message: 'Conversation memories retrieved successfully'};
 }
 
+/** A valid date from a query value, or undefined (so a bad value is ignored, not an error). */
+function queryDate(value: unknown): Date | undefined {
+  if (typeof value !== 'string' || !value) return undefined;
+  const date = new Date(value);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
 export async function getStoryMemories(
-  payload: IPagination & {status?: string},
+  payload: IPagination & {status?: string; from?: unknown; to?: unknown},
   user_id: string,
 ) {
   const {
@@ -692,6 +699,10 @@ export async function getStoryMemories(
     deleted = false,
     status,
   } = payload;
+  // Optional created_at window (from inclusive, to exclusive): the web calendar
+  // asks for one month at a time instead of every story.
+  const from = queryDate(payload.from);
+  const to = queryDate(payload.to);
 
   if (deleted && Memory.db.db)
     await backfillMemoryRecovery(Memory.db.db, new Date(), user_id);
@@ -702,6 +713,12 @@ export async function getStoryMemories(
     purge_requested_at: null,
     status: status || (deleted ? 'deleted' : {$nin: ['draft', 'deleted']}),
   });
+
+  if (from || to) {
+    filters.push({
+      created_at: {...(from ? {$gte: from} : {}), ...(to ? {$lt: to} : {})},
+    });
+  }
 
   const data = await paginateMemories({$and: filters}, user_id, {
     page,
