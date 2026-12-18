@@ -1,3 +1,4 @@
+import {DIGITAL_MIND_COLOURS, DIGITAL_MIND_STYLES} from './companion';
 import z from 'zod';
 import {ENRICHMENT_CATEGORIES} from '../../../services/enrichment';
 
@@ -90,4 +91,18 @@ export const deleteAccountSchema = z.object({
     })
     .optional()
     .default({}),
+});
+
+export const digitalMindSchema = z.object({
+  body: z.strictObject({
+    name: z.string().max(200),
+    style: z.enum(DIGITAL_MIND_STYLES),
+    colour: z.enum(DIGITAL_MIND_COLOURS),
+  }),
+});
+
+export const aiConsentSchema = z.object({
+  body: z.strictObject({
+    version: z.number().int().min(1).max(1000),
+  }),
 });

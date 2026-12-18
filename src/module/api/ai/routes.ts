@@ -183,6 +183,13 @@ router.get(
   ctrl.getAiPromptGovernanceStatus,
 );
 
+router.put(
+  '/prompt/messages/:id/reaction',
+  gaurd,
+  validate(dto.messageReactionSchema),
+  ctrl.setMessageReaction,
+);
+
 router.patch(
   '/conversation/:id/rename',
   gaurd,

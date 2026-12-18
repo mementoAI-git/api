@@ -27,6 +27,12 @@ router.post(
 );
 router.post('/change-password', valid.setPassword, ctrl.setPassword);
 router.put('/profile', valid.profile, ctrl.updateProfile);
+router.put(
+  '/digital-mind',
+  validate(dto.digitalMindSchema),
+  ctrl.updateDigitalMind,
+);
+router.post('/ai-consent', validate(dto.aiConsentSchema), ctrl.acceptAiConsent);
 router.post('/profile', valid.profile, ctrl.updateProfile);
 router.put('/banner', ctrl.updateBanner);
 router.put('/banner-position', ctrl.updateBannerPosition);

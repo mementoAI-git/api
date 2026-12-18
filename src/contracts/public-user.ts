@@ -42,6 +42,10 @@ export type PublicUser = {
   bg_music?: string | null;
   chat_voice?: string | null;
   chat_voice_provider?: string;
+  /** Your Memento's name and look; null until customised. */
+  digital_mind: {name: string; style: string; colour: string} | null;
+  /** When the member agreed to chat and voice reaching the AI service; null until then. */
+  ai_consent: {version: number; accepted_at: Date | string} | null;
   newsletter_subscriber: boolean;
   storage_limit?: number;
   primary_conversation_id?: string | null;
@@ -80,6 +84,8 @@ export const PUBLIC_USER_SELECT = [
   'bg_music',
   'chat_voice',
   'chat_voice_provider',
+  'digital_mind',
+  'ai_consent',
   'newsletter_subscriber',
   'storage_limit',
   'primary_conversation_id',
@@ -107,6 +113,23 @@ function recordValue(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
     : {};
+}
+
+function digitalMindValue(value: unknown): PublicUser['digital_mind'] {
+  const mind = recordValue(value);
+  const name = stringValue(mind.name);
+  const style = stringValue(mind.style);
+  const colour = stringValue(mind.colour);
+  return name && style && colour ? {name, style, colour} : null;
+}
+
+function aiConsentValue(value: unknown): PublicUser['ai_consent'] {
+  const consent = recordValue(value);
+  const version = numberValue(consent.version);
+  const acceptedAt = dateValue(consent.accepted_at);
+  return version !== undefined && acceptedAt
+    ? {version, accepted_at: acceptedAt}
+    : null;
 }
 
 export function toPublicUser(input: unknown): PublicUser {
@@ -184,6 +207,8 @@ export function toPublicUser(input: unknown): PublicUser {
     bg_music: nullableStringValue(source.bg_music),
     chat_voice: nullableStringValue(source.chat_voice),
     chat_voice_provider: stringValue(source.chat_voice_provider),
+    digital_mind: digitalMindValue(source.digital_mind),
+    ai_consent: aiConsentValue(source.ai_consent),
     newsletter_subscriber: source.newsletter_subscriber === true,
     storage_limit: numberValue(source.storage_limit),
     primary_conversation_id: nullableStringValue(

@@ -13,7 +13,8 @@ export type AiTask =
   | 'title_generate'
   | 'quick_capture_enrich'
   | 'daily_prompt_generate'
-  | 'explore_question_generate';
+  | 'explore_question_generate'
+  | 'message_reaction';
 
 export interface TaskRouting {
   primaryModel: string;
@@ -56,6 +57,11 @@ const TASK_ROUTING: Record<AiTask, TaskRouting> = {
     primaryModel: OR_MODEL_TAGS_PRIMARY,
     fallbackModel: OR_MODEL_TAGS_FALLBACK,
     timeoutMs: 25_000,
+  },
+  message_reaction: {
+    primaryModel: OR_MODEL_TAGS_PRIMARY,
+    fallbackModel: OR_MODEL_TAGS_FALLBACK,
+    timeoutMs: 8000,
   },
   daily_prompt_generate: {
     primaryModel: OR_MODEL_TAGS_PRIMARY,

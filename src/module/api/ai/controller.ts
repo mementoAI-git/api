@@ -1,3 +1,5 @@
+import {resolveDigitalMindName} from '../user/companion';
+import {setMemberReaction} from './message-reactions';
 import {
   callStartedAt,
   issueCallTicket,
@@ -10,7 +12,6 @@ import {
 } from './chat-tools/confirm';
 import {chatFeaturesFrom} from './chat-features';
 import {previewLink} from '../../../services/link-preview';
-import {digitalMindNameFromHeader} from '../../../utils/ai-prompt/digital-mind';
 import {getTranscriptionInput} from './transcription-input';
 import {NextFunction, Response} from 'express';
 import {getPagination, responsHandler} from '../../../utils/helpers';
@@ -93,7 +94,8 @@ export async function prompt(req: IRequest, res: Response, next: NextFunction) {
     const response = await service.prompt(
       {
         ...req.body,
-        digitalMindName: digitalMindNameFromHeader(
+        digitalMindName: await resolveDigitalMindName(
+          req.auth.id,
           req.get('x-memento-mind-name'),
         ),
       },
@@ -179,7 +181,8 @@ export async function startConversation(
     const {message, data} = await service.startConversation(
       {
         ...req.body,
-        digitalMindName: digitalMindNameFromHeader(
+        digitalMindName: await resolveDigitalMindName(
+          req.auth.id,
           req.get('x-memento-mind-name'),
         ),
       },
@@ -288,7 +291,8 @@ export async function getEphemeralToken(
             ? req.query.person_id
             : undefined,
         deviceModel,
-        digitalMindName: digitalMindNameFromHeader(
+        digitalMindName: await resolveDigitalMindName(
+          req.auth.id,
           req.get('x-memento-mind-name'),
         ),
         memoryTool,
@@ -516,7 +520,7 @@ export async function createOpenAiVoiceSession(
     const data = await startOpenAiLiveSession(
       req.auth.id,
       req.body,
-      digitalMindNameFromHeader(req.get('x-memento-mind-name')),
+      await resolveDigitalMindName(req.auth.id, req.get('x-memento-mind-name')),
     );
     return responsHandler(
       res,
@@ -725,6 +729,23 @@ export async function getSpokenReply(
     if (!controller.signal.aborted) next(error);
   } finally {
     res.off('close', onClose);
+  }
+}
+
+export async function setMessageReaction(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await setMemberReaction(
+      req.auth.id,
+      String(req.params.id),
+      req.body.emoji,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
   }
 }
 

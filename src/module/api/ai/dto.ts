@@ -1,3 +1,4 @@
+import {isValidReaction} from './message-reactions';
 import {z} from 'zod';
 
 const mongoIdSchema = z
@@ -273,6 +274,21 @@ export const voiceCallRecordingSchema = z.object({
 });
 
 // Rename conversation
+export const messageReactionSchema = z.object({
+  params: z.strictObject({
+    id: mongoIdSchema,
+  }),
+  body: z.strictObject({
+    emoji: z
+      .string()
+      .nullable()
+      .refine(
+        value => value === null || isValidReaction(value),
+        'Choose one emoji',
+      ),
+  }),
+});
+
 export const renameConversationSchema = z.object({
   params: z.strictObject({
     id: mongoIdSchema,

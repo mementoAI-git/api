@@ -1,3 +1,4 @@
+import {reactToHostMessage} from './message-reactions';
 import * as connectionVoice from '../people/voice';
 import {assertOwnedMemory} from '../memory/access';
 import {conversationPersisted} from '../../../services/growth-events';
@@ -766,7 +767,12 @@ export async function handleStreaming(
       $inc: {message_count: 2},
       $set: {last_active: dayjs().toDate()},
     });
-    if (completed) await conversationPersisted(user, memory, 'text');
+    if (completed) {
+      await conversationPersisted(user, memory, 'text');
+      // Memento may react to what the host shared; in the background, never blocking.
+      if (userMessage)
+        void reactToHostMessage(user, memory, userMessage, finalText);
+    }
     void queueMemorySearch(user, memory);
 
     if (userMessage && isSignificantMessage(userMessage)) {

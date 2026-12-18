@@ -1,3 +1,4 @@
+import * as companion from './companion';
 import {referrals} from './referrals';
 import {FRONTEND_URL} from '../../../utils/config';
 import {NextFunction, Response} from 'express';
@@ -490,6 +491,38 @@ export async function getReferrals(
       'Invite details retrieved',
       data,
     );
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateDigitalMind(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await companion.setDigitalMind(
+      req.auth.id,
+      req.body,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function acceptAiConsent(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await companion.acceptAiConsent(
+      req.auth.id,
+      req.body.version,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
     next(error);
   }

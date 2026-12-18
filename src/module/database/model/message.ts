@@ -23,6 +23,8 @@ export interface IMessage {
   voice_cleaned?: boolean;
   /** Quoted message the user is replying to — persisted so clients don't need to parse wrapper text */
   replyTo?: {role: string; text: string};
+  /** Emoji reactions: the member's own, and Memento's on the member's messages. */
+  reactions?: {member?: string; memento?: string};
   created_at: string;
   updated_at: string;
 }
@@ -63,6 +65,10 @@ const message = new Schema<IMessage>(
         role: String,
         text: String,
       },
+      default: undefined,
+    },
+    reactions: {
+      type: new Schema({member: String, memento: String}, {_id: false}),
       default: undefined,
     },
   },
