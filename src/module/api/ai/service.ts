@@ -72,10 +72,16 @@ import {
 } from './voice/screen-control-declarations';
 import {VOICE_PROMPT_VERSION} from '../../../utils/ai-prompt/voice';
 import {
+  groq,
   shouldRunAsrShadow,
   transcribeWithConfiguredAsr,
   transcribeWithShadowProvider,
 } from '../../../services/asr';
+import {loadTranscriptionVocabulary} from '../../../services/asr/vocabulary';
+import {
+  createDictationPrompt,
+  tidyDictation,
+} from '../../../services/asr/dictation-cleanup';
 import {
   getPromptRegistrySnapshot,
   getPromptVersion,
@@ -930,7 +936,10 @@ export async function transcribeAudio(
   }
 
   const textOnly = input.kind === 'recording';
-  const prompt = prompts.createTranscriptionPrompt(textOnly);
+  const cleanup = input.kind === 'recording' && input.cleanup === true;
+  const prompt = cleanup
+    ? createDictationPrompt()
+    : prompts.createTranscriptionPrompt(textOnly);
   const transcriptionPromptVersion = getPromptVersion('transcription');
   void recordAiMetric({
     event: 'prompt_version_used',
@@ -953,10 +962,14 @@ export async function transcribeAudio(
     );
   }
 
+  const vocabulary = await loadTranscriptionVocabulary(
+    ownerId ?? (file?.user ? String(file.user) : undefined),
+  );
   const result = await transcribeWithConfiguredAsr({
     transcriptionPrompt: prompt,
     textOnly,
     processedFilePart: processedFile,
+    vocabulary,
   });
   void recordAiMetric({
     event: 'ai_route',
@@ -967,8 +980,15 @@ export async function transcribeAudio(
     used_fallback: result.usedFallback,
     fallback_count: result.usedFallback ? 1 : 0,
     token_usage: result.tokenUsage,
-    metadata: {architecture: 'phase1_asr_abstraction_with_fallback'},
+    metadata: {architecture: 'phase1_asr_abstraction_with_fallback', cleanup},
   });
+  // Gemini tidies in the same pass; Whisper only hears, so its text is tidied after.
+  if (cleanup && result.provider === groq.providerId) {
+    result.data = {
+      ...result.data,
+      full_text: await tidyDictation(result.data.full_text ?? ''),
+    };
+  }
 
   if (shouldRunAsrShadow()) {
     void (async () => {
@@ -977,6 +997,7 @@ export async function transcribeAudio(
           transcriptionPrompt: prompt,
           textOnly,
           processedFilePart: processedFile,
+          vocabulary,
         });
         if (!shadow) return;
         const primaryShape = getTranscriptionSummaryShape(result.data);

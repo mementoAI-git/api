@@ -1,5 +1,6 @@
 import {GROQ_API_KEY, GROQ_BASE_URL} from '../../utils/config';
 import {uploadMimeBaseType} from '../../utils/helpers';
+import {whisperPrompt} from './vocabulary';
 import {
   AsrProvider,
   AsrTranscriptionInput,
@@ -60,6 +61,8 @@ export class GroqAsrProvider implements AsrProvider {
     );
     form.append('model', MODEL);
     form.append('response_format', 'verbose_json');
+    const hint = whisperPrompt(input.vocabulary);
+    if (hint) form.append('prompt', hint);
 
     const baseUrl = (GROQ_BASE_URL || 'https://api.groq.com/openai/v1').replace(
       /\/$/,
