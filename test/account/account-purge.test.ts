@@ -20,6 +20,12 @@ import Memory from '../../src/module/database/model/memory';
 import Message from '../../src/module/database/model/message';
 import MemoryEmbedding from '../../src/module/database/model/memory-embedding';
 import VoiceAction from '../../src/module/database/model/voice-action';
+import PeopleConversation from '../../src/module/database/model/people-conversation';
+import PeopleReaction from '../../src/module/database/model/people-reaction';
+import PeopleTurn from '../../src/module/database/model/people-turn';
+import PeopleVoiceSession from '../../src/module/database/model/people-voice-session';
+import SharedItem from '../../src/module/database/model/shared-item';
+import SharedSpace from '../../src/module/database/model/shared-space';
 import PendingInsight from '../../src/module/database/model/pending-insight';
 import Persona from '../../src/module/database/model/persona';
 import PurgeCommand from '../../src/module/database/model/purge-command';
@@ -127,9 +133,14 @@ describe('account purge pipeline', () => {
         'Message',
         'ObservationView',
         'PendingInsight',
+        'PeopleConversation',
         'PeopleReaction',
+        'PeopleTurn',
+        'PeopleVoiceSession',
         'Persona',
         'PushDevice',
+        'SharedItem',
+        'SharedSpace',
         'StoreNotificationEvent',
         'Subscription',
         'Usage',
@@ -370,6 +381,99 @@ describe('account purge pipeline', () => {
       last_name: '',
       passkeys: [],
     });
+  });
+
+  it('deletes what was kept with connections, both ways, and nobody else’s', async () => {
+    const [user, friend, other] = await Promise.all([
+      createUserFixture({
+        connection_memento_state: 'active',
+        connection_memento: {
+          approved_context: 'Grew up by the sea',
+          revision: 'r',
+          updated_at: new Date(),
+        },
+      }),
+      createUserFixture(),
+      createUserFixture(),
+    ]);
+    const connect = async (a: string, b: string) => {
+      const space = [a, b].sort().join(':');
+      const [user_a, user_b] = space.split(':');
+      await SharedSpace.create({_id: space, user_a, user_b});
+      await SharedItem.create({
+        _id: `${space}:story`,
+        shared_space_id: space,
+        source_id: 'story',
+        contributor_user_id: b,
+        kind: 'story',
+        shared_via: 'direct',
+        shared_at: new Date(),
+      });
+      await PeopleReaction.create({
+        _id: `${space}:story:${b}`,
+        shared_space_id: space,
+        source_id: 'story',
+        user_id: b,
+        emoji: '💛',
+      });
+      for (const [viewer, owner] of [
+        [a, b],
+        [b, a],
+      ]) {
+        const conversation_id = `${space}:${viewer}`;
+        await PeopleConversation.create({
+          _id: conversation_id,
+          viewer_user_id: viewer,
+          memento_owner_user_id: owner,
+          shared_space_id: space,
+        });
+        await PeopleTurn.create({
+          _id: `${conversation_id}:1:user`,
+          conversation_id,
+          request_id: '1',
+          role: 'user',
+          text: 'Private question',
+        });
+        await PeopleVoiceSession.create({
+          _id: conversation_id,
+          viewer_id: viewer,
+          owner_id: owner,
+          base_revision: 'r',
+          expires_at: new Date(Date.now() + 60_000),
+        });
+      }
+      return space;
+    };
+    const ended = await connect(user.id!, friend.id!);
+    // Voice calls save turns without a conversation row.
+    await PeopleConversation.deleteOne({_id: `${ended}:${user.id}`});
+    const kept = await connect(friend.id!, other.id!);
+    const theirStory = await Memory.create({user: friend.id, title: 'Theirs'});
+
+    await deleteUser(user.id!);
+    await endGracePeriod(user.id!);
+    const command = await PurgeCommand.findOne({user_id: user.id}).orFail();
+    await processPurgeCommand(command.id);
+
+    const ids = async (rows: PromiseLike<{_id: unknown}[]>) =>
+      (await rows).map(row => String(row._id)).sort();
+    const directions = [`${kept}:${friend.id}`, `${kept}:${other.id}`].sort();
+    expect(await ids(PeopleTurn.find().lean())).toEqual(
+      directions.map(id => `${id}:1:user`),
+    );
+    expect(await ids(PeopleConversation.find().lean())).toEqual(directions);
+    expect(await ids(PeopleVoiceSession.find().lean())).toEqual(directions);
+    expect(await ids(SharedSpace.find().lean())).toEqual([kept]);
+    expect(await ids(SharedItem.find().lean())).toEqual([`${kept}:story`]);
+    expect(await ids(PeopleReaction.find().lean())).toEqual([
+      `${kept}:story:${other.id}`,
+    ]);
+    expect(await Memory.exists({_id: theirStory.id})).toBeTruthy();
+    const tombstone = await User.findById(user.id)
+      .select('+connection_memento')
+      .lean();
+    expect(tombstone?.connection_memento_state).toBe('private');
+    expect(tombstone?.connection_memento?.approved_context).toBeFalsy();
   });
 
   it('resumes at the failed stage without repeating completed storage cleanup', async () => {

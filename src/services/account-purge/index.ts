@@ -21,7 +21,12 @@ import {FeatureFlagAudit} from '../../module/database/model/feature-flag-audit';
 import Group from '../../module/database/model/group';
 import Memory from '../../module/database/model/memory';
 import Message from '../../module/database/model/message';
+import PeopleConversation from '../../module/database/model/people-conversation';
 import PeopleReaction from '../../module/database/model/people-reaction';
+import PeopleTurn from '../../module/database/model/people-turn';
+import PeopleVoiceSession from '../../module/database/model/people-voice-session';
+import SharedItem from '../../module/database/model/shared-item';
+import SharedSpace from '../../module/database/model/shared-space';
 import InsightBatch from '../../module/database/model/insight-batch';
 import ObservationView from '../../module/database/model/observation-view';
 import PendingInsight from '../../module/database/model/pending-insight';
@@ -75,9 +80,14 @@ export const PURGE_MANIFEST = [
   {model: 'Message', disposition: 'delete'},
   {model: 'ObservationView', disposition: 'delete'},
   {model: 'PendingInsight', disposition: 'delete'},
+  {model: 'PeopleConversation', disposition: 'delete'},
   {model: 'PeopleReaction', disposition: 'delete'},
+  {model: 'PeopleTurn', disposition: 'delete'},
+  {model: 'PeopleVoiceSession', disposition: 'delete'},
   {model: 'Persona', disposition: 'delete'},
   {model: 'PushDevice', disposition: 'delete'},
+  {model: 'SharedItem', disposition: 'delete'},
+  {model: 'SharedSpace', disposition: 'delete'},
   {model: 'Subscription', disposition: 'delete'},
   {model: 'Usage', disposition: 'delete'},
   {model: 'User', disposition: 'tombstone'},
@@ -316,6 +326,40 @@ type Deletion = {
   filter: Record<string, unknown>;
 };
 
+/**
+ * Everything kept between this account and its connections, in both directions:
+ * what they asked other people's Mementos, and what others asked theirs, whose
+ * replies draw on this account. The connection has ended, so nobody can open it.
+ * Stories the other person shared are their own and stay in their account.
+ */
+function connectionDeletions(userId: string): Deletion[] {
+  // Turns, items and reactions name the pair only inside this id, "a:b" for the
+  // space and "a:b:viewer" for a conversation. Calls save turns with no
+  // conversation row, so looking those up first would miss them.
+  const involved = new RegExp(
+    `(^|:)${userId.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(:|$)`,
+  );
+  return [
+    {model: PeopleTurn, filter: {conversation_id: involved}},
+    {
+      model: PeopleConversation,
+      filter: {
+        $or: [{viewer_user_id: userId}, {memento_owner_user_id: userId}],
+      },
+    },
+    {
+      model: PeopleVoiceSession,
+      filter: {$or: [{viewer_id: userId}, {owner_id: userId}]},
+    },
+    {model: PeopleReaction, filter: {shared_space_id: involved}},
+    {model: SharedItem, filter: {shared_space_id: involved}},
+    {
+      model: SharedSpace,
+      filter: {$or: [{user_a: userId}, {user_b: userId}]},
+    },
+  ];
+}
+
 async function deleteDomainRecords(command: IPurgeCommand): Promise<void> {
   const userId = command.user_id;
   const email = command.email;
@@ -353,7 +397,7 @@ async function deleteDomainRecords(command: IPurgeCommand): Promise<void> {
     {model: InsightBatch, filter: {user: userId}},
     {model: ObservationView, filter: {user: userId}},
     {model: PendingInsight, filter: {user: userId}},
-    {model: PeopleReaction, filter: {user_id: userId}},
+    ...connectionDeletions(userId),
     {model: Persona, filter: {user: userId}},
     {model: PushDevice, filter: {user_id: userId}},
     {model: Subscription, filter: {user_id: userId}},
@@ -432,7 +476,10 @@ async function writeUserTombstone(command: IPurgeCommand): Promise<void> {
       deleted: true,
       purge_status: 'purged',
       two_factor: {secret: null, enabled: false},
+      connection_memento_state: 'private',
     },
+    // What they approved their Memento to tell connections.
+    $unset: {connection_memento: 1},
   });
 }
 
