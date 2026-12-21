@@ -31,6 +31,10 @@ import {acquireUsageSlot, applyUsageDelta} from '../billing/usage-accounting';
 import mongoose from 'mongoose';
 import {activatePair, isPairBlocked} from '../people/connection';
 import {forgetUserContext} from '../../../services/user-context-cache';
+import {profilePhotoUrls} from '../../../services/profile-picture';
+
+/** The member fields a connection or invite shows. */
+type PhotoOwner = {_id: unknown; picture?: string; picture_url?: string};
 
 export async function create(payload: CreateBeneficiaryBody, user_id: string) {
   const {
@@ -222,8 +226,18 @@ export async function list(
     }
   }
 
-  const docsWithGroups = docs.map(doc => ({
+  const members = docs.map(
+    doc => doc.user as unknown as PhotoOwner | null | undefined,
+  );
+  const photoUrls = await profilePhotoUrls(
+    members.map(user => ({user: user?._id, picture: user?.picture})),
+  );
+  const docsWithGroups = docs.map((doc, index) => ({
     ...doc,
+    user: members[index] && {
+      ...members[index],
+      picture_url: photoUrls[index] ?? undefined,
+    },
     groups: groupsByBeneficiaryId[String(doc._id)] || [],
   }));
 
@@ -382,7 +396,15 @@ export async function getInvite(id: string) {
     throw new BadRequestException('Invite has exipred');
   }
 
-  return {message: 'Invite retrieved successfully', data: beneficiary};
+  const data = beneficiary.toJSON();
+  const benefactor = data.benefactor as unknown as PhotoOwner | null;
+  if (benefactor) {
+    const [photoUrl] = await profilePhotoUrls([
+      {user: benefactor._id, picture: benefactor.picture},
+    ]);
+    if (photoUrl) benefactor.picture_url = photoUrl;
+  }
+  return {message: 'Invite retrieved successfully', data};
 }
 
 const INVITE_UNAVAILABLE = 'This invitation is no longer available';

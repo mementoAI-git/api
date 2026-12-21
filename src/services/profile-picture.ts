@@ -4,6 +4,7 @@ import type {PublicUser} from '../contracts/public-user';
 import {signFileUrl} from './storage/file-capability';
 
 const DAY_SECONDS = 24 * 60 * 60;
+const FULL_URL = /^https?:\/\//i;
 
 /** Expires at the end of tomorrow (UTC), so the link stays the same all day. */
 function secondsUntilEndOfTomorrow(): number {
@@ -11,28 +12,58 @@ function secondsUntilEndOfTomorrow(): number {
   return (Math.floor(now / DAY_SECONDS) + 2) * DAY_SECONDS - now;
 }
 
+/** A member's photo or banner: a full URL, or the name of a file they uploaded. */
+export type ProfilePhoto = {user: unknown; picture?: string | null};
+
 /**
- * Fills in `picture_url` for the member's own profile. `picture` holds either a
- * full URL (Google, generated) or the name of an uploaded file, and uploaded
- * files only open with a signed link.
+ * Links that open these profile photos and banners, in the same order. Uploaded
+ * files only open with a signed link, and only the member's own files are
+ * linked. Null when there is no photo or its file is gone.
  */
-export async function withPictureUrl(user: PublicUser): Promise<PublicUser> {
-  const {picture} = user;
-  if (!picture) return user;
-  if (/^https?:\/\//i.test(picture)) return {...user, picture_url: picture};
-  try {
-    const file = await File.findActiveOne({name: picture, user: user._id});
-    if (!file) return user;
-    const {url} = signFileUrl({
-      fileId: file.id,
-      objectKey: file.name,
-      variant: 'original',
-      ttlSeconds: secondsUntilEndOfTomorrow(),
-    });
-    return {...user, picture_url: url};
-  } catch (error) {
-    // A missing photo must never stop someone signing in or loading their profile.
-    logger.warn({err: error, userId: user._id}, 'Profile photo link failed');
-    return user;
+export async function profilePhotoUrls(
+  photos: ProfilePhoto[],
+): Promise<Array<string | null>> {
+  const uploaded = photos.filter(
+    ({picture}) => picture && !FULL_URL.test(picture),
+  );
+  const links = new Map<string, string>();
+  if (uploaded.length) {
+    try {
+      const files = await File.find({
+        name: {$in: uploaded.map(({picture}) => picture)},
+        user: {$in: uploaded.map(({user}) => String(user))},
+        deleted: {$ne: true},
+      }).select('name user');
+      for (const file of files) {
+        const {url} = signFileUrl({
+          fileId: file.id,
+          objectKey: file.name,
+          variant: 'original',
+          ttlSeconds: secondsUntilEndOfTomorrow(),
+        });
+        links.set(`${file.user}/${file.name}`, url);
+      }
+    } catch (error) {
+      // A missing photo must never stop sign-in or a list from loading.
+      logger.warn({err: error}, 'Profile photo links failed');
+    }
   }
+  return photos.map(({user, picture}) => {
+    if (!picture) return null;
+    if (FULL_URL.test(picture)) return picture;
+    return links.get(`${String(user)}/${picture}`) ?? null;
+  });
+}
+
+/** Fills in the photo and banner links on the member's own profile. */
+export async function withPhotoUrls(user: PublicUser): Promise<PublicUser> {
+  const [picture, banner] = await profilePhotoUrls([
+    {user: user._id, picture: user.picture},
+    {user: user._id, picture: user.banner},
+  ]);
+  return {
+    ...user,
+    picture_url: picture ?? user.picture_url,
+    banner_url: banner ?? user.banner_url,
+  };
 }

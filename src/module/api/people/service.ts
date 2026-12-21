@@ -9,6 +9,7 @@ import Memory, {IMemory} from '../../database/model/memory';
 import User, {IUser} from '../../database/model/user';
 import File from '../../database/model/file';
 import {serializeAttachmentList} from '../../../utils/attachment-response';
+import {profilePhotoUrls} from '../../../services/profile-picture';
 
 const displayFields =
   '_id first_name last_name picture picture_url deleted disabled connection_memento_state';
@@ -17,13 +18,14 @@ function display(
   user: Pick<IUser, 'first_name' | 'last_name' | 'picture_url'> & {
     _id: unknown;
   },
+  photoUrl?: string | null,
 ) {
   return {
     user_id: String(user._id),
     name:
       [user.first_name, user.last_name].filter(Boolean).join(' ') ||
       'Memento user',
-    avatar_url: user.picture_url || null,
+    avatar_url: photoUrl || user.picture_url || null,
   };
 }
 
@@ -70,26 +72,30 @@ export async function list(viewerId: string) {
     deleted: {$ne: true},
   });
   const avatarAttachments = await serializeAttachmentList(savedAvatars);
+  const photoUrls = await profilePhotoUrls(
+    users.map(user => ({user: user._id, picture: user.picture})),
+  );
   const connections = users
-    .map(user => {
+    .map((user, index) => {
+      const shown = display(user, photoUrls[index]);
       const row = relationships.find(
         relation =>
           relation.benefactor === viewerId &&
           relation.user === String(user._id),
       );
       return {
-        ...display(user),
+        ...shown,
         avatar_url:
           avatarAttachments.find(
             file => String(file._id) === row?.avatar_file_id,
-          )?.url || display(user).avatar_url,
+          )?.url || shown.avatar_url,
         name:
           spaces.find(
             space =>
               space._id === [viewerId, String(user._id)].sort().join(':'),
           )?.display_names?.[viewerId] ||
           row?.name ||
-          display(user).name,
+          shown.name,
         relationship:
           spaces.find(
             space =>
