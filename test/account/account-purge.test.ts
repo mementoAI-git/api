@@ -12,6 +12,7 @@ import BillingWebhookEvent from '../../src/module/database/model/billing-webhook
 import Bookmark from '../../src/module/database/model/bookmarks';
 import Capsule from '../../src/module/database/model/capsule';
 import DailyAiPromptCache from '../../src/module/database/model/daily-ai-prompt-cache';
+import ExploreQuestionState from '../../src/module/database/model/explore-question-state';
 import Feedback from '../../src/module/database/model/feedback';
 import File from '../../src/module/database/model/file';
 import {FeatureFlagAudit} from '../../src/module/database/model/feature-flag-audit';
@@ -20,6 +21,8 @@ import Memory from '../../src/module/database/model/memory';
 import Message from '../../src/module/database/model/message';
 import MemoryEmbedding from '../../src/module/database/model/memory-embedding';
 import VoiceAction from '../../src/module/database/model/voice-action';
+import VoiceCall from '../../src/module/database/model/voice-call';
+import VoiceUsage from '../../src/module/database/model/voice-usage';
 import PeopleConversation from '../../src/module/database/model/people-conversation';
 import PeopleReaction from '../../src/module/database/model/people-reaction';
 import PeopleTurn from '../../src/module/database/model/people-turn';
@@ -30,7 +33,9 @@ import PendingInsight from '../../src/module/database/model/pending-insight';
 import Persona from '../../src/module/database/model/persona';
 import PurgeCommand from '../../src/module/database/model/purge-command';
 import PurgeStage from '../../src/module/database/model/purge-stage';
+import PublicProfile from '../../src/module/database/model/public-profile';
 import PushDevice from '../../src/module/database/model/push-device';
+import StorageReservation from '../../src/module/database/model/storage-reservation';
 import Subscription from '../../src/module/database/model/subscription';
 import Usage from '../../src/module/database/model/usage';
 import mail from '../../src/module/mail';
@@ -120,6 +125,7 @@ describe('account purge pipeline', () => {
         'Capsule',
         'CapsuleDelivery',
         'DailyAiPromptCache',
+        'ExploreQuestionState',
         'FeatureFlagAudit',
         'Feedback',
         'File',
@@ -138,14 +144,18 @@ describe('account purge pipeline', () => {
         'PeopleTurn',
         'PeopleVoiceSession',
         'Persona',
+        'PublicProfile',
         'PushDevice',
         'SharedItem',
         'SharedSpace',
+        'StorageReservation',
         'StoreNotificationEvent',
         'Subscription',
         'Usage',
         'User',
         'VoiceAction',
+        'VoiceCall',
+        'VoiceUsage',
       ].sort(),
     );
 
@@ -474,6 +484,69 @@ describe('account purge pipeline', () => {
       .lean();
     expect(tombstone?.connection_memento_state).toBe('private');
     expect(tombstone?.connection_memento?.approved_context).toBeFalsy();
+  });
+
+  it('deletes calls, the public profile and usage records, and nobody else’s', async () => {
+    const digital_mind = {name: 'Juno', style: 'orb', colour: 'blue'};
+    const [user, other] = await Promise.all([
+      createUserFixture({digital_mind}),
+      createUserFixture({digital_mind}),
+    ]);
+    for (const id of [user.id!, other.id!]) {
+      await VoiceCall.create({
+        user: id,
+        session_id: 'call',
+        summary: {
+          text: 'Talked about their mother',
+          key_points: ['Private'],
+          generated_at: new Date(),
+          prompt_version: '1',
+        },
+      });
+      await VoiceUsage.create({
+        user: id,
+        call_started_at: 1,
+        month: '2026-12',
+        seconds: 60,
+      });
+      await PublicProfile.create({
+        user: id,
+        token: `token-${id}`,
+        display_name: 'Private name',
+        bio: 'Private bio',
+      });
+      await ExploreQuestionState.create({
+        user: id,
+        prompt: 'question',
+        status: 'skipped',
+      });
+      await StorageReservation.create({
+        reservation_id: `reservation-${id}`,
+        user_id: id,
+        requested_bytes: 1,
+        limit_bytes: 10,
+        status: 'committed',
+        expires_at: new Date(),
+      });
+    }
+
+    await deleteUser(user.id!);
+    await endGracePeriod(user.id!);
+    const command = await PurgeCommand.findOne({user_id: user.id}).orFail();
+    await processPurgeCommand(command.id);
+
+    const owners = [
+      await VoiceCall.distinct('user'),
+      await VoiceUsage.distinct('user'),
+      await PublicProfile.distinct('user'),
+      await ExploreQuestionState.distinct('user'),
+      await StorageReservation.distinct('user_id'),
+    ];
+    expect(owners).toEqual(owners.map(() => [other.id]));
+    expect((await User.findById(user.id).lean())?.digital_mind).toBeUndefined();
+    expect((await User.findById(other.id).lean())?.digital_mind?.name).toBe(
+      'Juno',
+    );
   });
 
   it('resumes at the failed stage without repeating completed storage cleanup', async () => {

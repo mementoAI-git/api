@@ -16,6 +16,7 @@ import Capsule from '../../module/database/model/capsule';
 import CapsuleDelivery from '../../module/database/model/capsule-delivery';
 import DailyAiPromptCache from '../../module/database/model/daily-ai-prompt-cache';
 import Feedback from '../../module/database/model/feedback';
+import ExploreQuestionState from '../../module/database/model/explore-question-state';
 import File from '../../module/database/model/file';
 import {FeatureFlagAudit} from '../../module/database/model/feature-flag-audit';
 import Group from '../../module/database/model/group';
@@ -36,7 +37,11 @@ import PurgeCommand, {
 } from '../../module/database/model/purge-command';
 import PurgeStage from '../../module/database/model/purge-stage';
 import MemoryEmbedding from '../../module/database/model/memory-embedding';
+import PublicProfile from '../../module/database/model/public-profile';
+import StorageReservation from '../../module/database/model/storage-reservation';
 import VoiceAction from '../../module/database/model/voice-action';
+import VoiceCall from '../../module/database/model/voice-call';
+import VoiceUsage from '../../module/database/model/voice-usage';
 import PushDevice from '../../module/database/model/push-device';
 import Subscription from '../../module/database/model/subscription';
 import Usage from '../../module/database/model/usage';
@@ -70,6 +75,7 @@ export const PURGE_MANIFEST = [
   {model: 'Capsule', disposition: 'delete-or-anonymize'},
   {model: 'CapsuleDelivery', disposition: 'delete-or-anonymize'},
   {model: 'DailyAiPromptCache', disposition: 'delete'},
+  {model: 'ExploreQuestionState', disposition: 'delete'},
   {model: 'FeatureFlagAudit', disposition: 'anonymize'},
   {model: 'Feedback', disposition: 'delete'},
   {model: 'File', disposition: 'provider-delete'},
@@ -85,13 +91,17 @@ export const PURGE_MANIFEST = [
   {model: 'PeopleTurn', disposition: 'delete'},
   {model: 'PeopleVoiceSession', disposition: 'delete'},
   {model: 'Persona', disposition: 'delete'},
+  {model: 'PublicProfile', disposition: 'delete'},
   {model: 'PushDevice', disposition: 'delete'},
   {model: 'SharedItem', disposition: 'delete'},
   {model: 'SharedSpace', disposition: 'delete'},
+  {model: 'StorageReservation', disposition: 'delete'},
   {model: 'Subscription', disposition: 'delete'},
   {model: 'Usage', disposition: 'delete'},
   {model: 'User', disposition: 'tombstone'},
   {model: 'VoiceAction', disposition: 'delete'},
+  {model: 'VoiceCall', disposition: 'delete'},
+  {model: 'VoiceUsage', disposition: 'delete'},
 ] as const;
 
 function errorCode(error: unknown): string {
@@ -389,6 +399,7 @@ async function deleteDomainRecords(command: IPurgeCommand): Promise<void> {
       model: Feedback,
       filter: {$or: [{user: userId}, ...(email ? [{email}] : [])]},
     },
+    {model: ExploreQuestionState, filter: {user: userId}},
     {model: Group, filter: {user: userId}},
     {model: IapChainAlias, filter: {user_id: userId}},
     {model: IapSubscriptionChain, filter: {user_id: userId}},
@@ -399,12 +410,17 @@ async function deleteDomainRecords(command: IPurgeCommand): Promise<void> {
     {model: PendingInsight, filter: {user: userId}},
     ...connectionDeletions(userId),
     {model: Persona, filter: {user: userId}},
+    {model: PublicProfile, filter: {user: userId}},
     {model: PushDevice, filter: {user_id: userId}},
+    {model: StorageReservation, filter: {user_id: userId}},
     {model: Subscription, filter: {user_id: userId}},
     {model: Usage, filter: {user_id: userId}},
     {model: Memory, filter: {user: userId}},
     {model: MemoryEmbedding, filter: {user: userId}},
     {model: VoiceAction, filter: {user: userId}},
+    {model: VoiceCall, filter: {user: userId}},
+    // Only counts the free monthly allowance; no bill is worked out from it.
+    {model: VoiceUsage, filter: {user: userId}},
   ];
 
   for (const deletion of deletions) {
@@ -478,8 +494,8 @@ async function writeUserTombstone(command: IPurgeCommand): Promise<void> {
       two_factor: {secret: null, enabled: false},
       connection_memento_state: 'private',
     },
-    // What they approved their Memento to tell connections.
-    $unset: {connection_memento: 1},
+    // What they approved their Memento to tell connections, and its name and look.
+    $unset: {connection_memento: 1, digital_mind: 1},
   });
 }
 
