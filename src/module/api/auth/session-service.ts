@@ -3,7 +3,7 @@ import type {HydratedDocument} from 'mongoose';
 import type {RequestContext} from '../../../contracts/response';
 import type {SessionClaims, SessionPayload} from '../../../contracts/session';
 import {toPublicUser} from '../../../contracts/public-user';
-import {withPictureUrl} from '../../../services/profile-picture';
+import {withPhotoUrls} from '../../../services/profile-picture';
 import {createTokenPair, verifyRefreshToken} from '../../../utils/helpers';
 import {
   ForbiddenException,
@@ -43,7 +43,7 @@ async function sessionPayload(
   const onboardingStatus = user.onboarding_status || 'never';
   return {
     ...tokens,
-    user: await withPictureUrl(toPublicUser(user.toObject({virtuals: true}))),
+    user: await withPhotoUrls(toPublicUser(user.toObject({virtuals: true}))),
     onboarding_status: onboardingStatus,
   };
 }

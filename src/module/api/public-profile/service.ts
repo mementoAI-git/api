@@ -5,6 +5,7 @@ import PublicProfile, {
   IPublicProfile,
 } from '../../database/model/public-profile';
 import {BACKEND_URL} from '../../../utils/config';
+import {profilePhotoUrls} from '../../../services/profile-picture';
 import {
   BadRequestException,
   NotFoundException,
@@ -12,6 +13,8 @@ import {
 
 export const PROFILE_TOKEN =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const filesUrl = () => `${(BACKEND_URL || '').replace(/\/$/, '')}/files`;
+
 export type ProfileView = Pick<
   IPublicProfile,
   'token' | 'display_name' | 'bio' | 'picture_url'
@@ -38,7 +41,7 @@ export async function publishProfile(userId: string): Promise<{token: string}> {
       user.picture && /^https?:\/\//.test(user.picture)
         ? user.picture
         : user.picture && BACKEND_URL
-          ? `${BACKEND_URL.replace(/\/$/, '')}/files/${encodeURIComponent(user.picture)}`
+          ? `${filesUrl()}/${encodeURIComponent(user.picture)}`
           : null,
   };
   const update = {
@@ -74,11 +77,18 @@ export async function getPublicProfile(token: string): Promise<ProfileView> {
   ) {
     throw new NotFoundException('Profile not found');
   }
+  // The snapshot keeps a plain /files address, which uploaded photos refuse.
+  const uploaded = profile.picture_url?.startsWith(`${filesUrl()}/`)
+    ? decodeURIComponent(profile.picture_url.slice(filesUrl().length + 1))
+    : null;
+  const picture_url = uploaded
+    ? (await profilePhotoUrls([{user: profile.user, picture: uploaded}]))[0]
+    : profile.picture_url;
   return {
     token: profile.token,
     display_name: profile.display_name,
     bio: profile.bio,
-    picture_url: profile.picture_url,
+    picture_url,
   };
 }
 
