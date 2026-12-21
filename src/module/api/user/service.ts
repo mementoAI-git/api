@@ -36,6 +36,7 @@ import {
 import File from '../../database/model/file';
 import PendingInsight from '../../database/model/pending-insight';
 import * as storage from '../../../services/storage';
+import {withPictureUrl} from '../../../services/profile-picture';
 import {revokeAllSessions, revokeOtherSessions} from '../auth/session-service';
 import speakeasy from 'speakeasy';
 import Qr from 'qrcode';
@@ -150,7 +151,7 @@ export async function getProfile(user_id: string) {
   return {
     message: 'User profile retrieved successfully',
     data: {
-      ...toPublicUser(user),
+      ...(await withPictureUrl(toPublicUser(user))),
       has_password: Boolean(passwordSet),
       pending_insights_count,
     },
@@ -280,7 +281,7 @@ export async function updateProfile(
 
   return {
     message: 'User profile updated successfully',
-    data: toPublicUser(data.toObject({virtuals: true})),
+    data: await withPictureUrl(toPublicUser(data.toObject({virtuals: true}))),
   };
 }
 
