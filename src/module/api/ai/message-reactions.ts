@@ -15,7 +15,7 @@ const MAX_REACTION_LENGTH = 16;
 const EMOJI_ONLY =
   /^(?:\p{Extended_Pictographic}|\p{Emoji_Modifier}|\p{Regional_Indicator}|‍|️|⃣|[#*0-9])+$/u;
 /** Memento reacts now and then, not to every message: none of the host's last few may already have one. */
-const MEMENTO_REACTION_SPACING = 3;
+export const MEMENTO_REACTION_SPACING = 3;
 
 export type MessageReactions = {member?: string; memento?: string};
 

@@ -1,5 +1,6 @@
 import {BENEFICIARY_ACCESS_SCOPES} from '../../database/model/beneficiary';
 import {z} from 'zod';
+import {isValidReaction} from '../ai/message-reactions';
 
 export const spaceSchema = z.object({
   params: z.object({personId: z.string().regex(/^[a-fA-F0-9]{24}$/)}),
@@ -24,6 +25,23 @@ export const contributionSchema = z.object({
     kind: z.enum(['story', 'note', 'photo', 'video', 'voice']),
     attachments: z.array(sourceId).max(20).default([]),
   }),
+});
+const reactionBody = z.strictObject({
+  emoji: z
+    .string()
+    .nullable()
+    .refine(
+      value => value === null || isValidReaction(value),
+      'Choose one emoji',
+    ),
+});
+export const itemReactionSchema = z.object({
+  params: personParams.extend({sourceId}),
+  body: reactionBody,
+});
+export const turnReactionSchema = z.object({
+  params: personParams.extend({turnId: z.string().min(1).max(200)}),
+  body: reactionBody,
 });
 export const shareSchema = z.object({
   params: personParams,

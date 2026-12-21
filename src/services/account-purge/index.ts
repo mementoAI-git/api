@@ -21,6 +21,7 @@ import {FeatureFlagAudit} from '../../module/database/model/feature-flag-audit';
 import Group from '../../module/database/model/group';
 import Memory from '../../module/database/model/memory';
 import Message from '../../module/database/model/message';
+import PeopleReaction from '../../module/database/model/people-reaction';
 import InsightBatch from '../../module/database/model/insight-batch';
 import ObservationView from '../../module/database/model/observation-view';
 import PendingInsight from '../../module/database/model/pending-insight';
@@ -74,6 +75,7 @@ export const PURGE_MANIFEST = [
   {model: 'Message', disposition: 'delete'},
   {model: 'ObservationView', disposition: 'delete'},
   {model: 'PendingInsight', disposition: 'delete'},
+  {model: 'PeopleReaction', disposition: 'delete'},
   {model: 'Persona', disposition: 'delete'},
   {model: 'PushDevice', disposition: 'delete'},
   {model: 'Subscription', disposition: 'delete'},
@@ -351,6 +353,7 @@ async function deleteDomainRecords(command: IPurgeCommand): Promise<void> {
     {model: InsightBatch, filter: {user: userId}},
     {model: ObservationView, filter: {user: userId}},
     {model: PendingInsight, filter: {user: userId}},
+    {model: PeopleReaction, filter: {user_id: userId}},
     {model: Persona, filter: {user: userId}},
     {model: PushDevice, filter: {user_id: userId}},
     {model: Subscription, filter: {user_id: userId}},

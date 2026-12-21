@@ -14,6 +14,8 @@ export interface IPeopleTurn {
   is_voice: boolean;
   attachments?: string[];
   shared_input_id?: string;
+  /** Private to the viewer: their own, and the Memento's on their message. */
+  reactions?: {member?: string; memento?: string};
 }
 const schema = new Schema<IPeopleTurn>({
   _id: {type: String, required: true},
@@ -24,6 +26,7 @@ const schema = new Schema<IPeopleTurn>({
   source_ids: [String],
   attachments: [String],
   shared_input_id: String,
+  reactions: {member: String, memento: String},
   context_source_ids: [String],
   context_versions: {type: Map, of: String},
   base_revision: String,

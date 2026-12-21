@@ -127,6 +127,7 @@ describe('account purge pipeline', () => {
         'Message',
         'ObservationView',
         'PendingInsight',
+        'PeopleReaction',
         'Persona',
         'PushDevice',
         'StoreNotificationEvent',

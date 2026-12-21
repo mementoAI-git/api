@@ -8,6 +8,7 @@ import PendingInsight from '../module/database/model/pending-insight';
 import {removeMemoryFromInsights} from './insights';
 import Capsule from '../module/database/model/capsule';
 import SharedItem from '../module/database/model/shared-item';
+import PeopleReaction from '../module/database/model/people-reaction';
 import {BadRequestException, NotFoundException} from '../utils/service-error';
 import {deleteFileEverywhere} from './storage';
 import logger from '../utils/logger';
@@ -195,6 +196,7 @@ async function purgeClaimedMemory(memory: HydratedDocument<IMemory>) {
     PendingInsight.deleteMany({memory: memory.id}),
     removeMemoryFromInsights(memory.id),
     SharedItem.deleteMany({source_id: memory.id}),
+    PeopleReaction.deleteMany({source_id: memory.id}),
     Capsule.updateMany({memories: memory.id}, {$pull: {memories: memory.id}}),
   ]);
   await Memory.deleteOne({

@@ -9,6 +9,8 @@ import {
   contributionSchema,
   shareSchema,
   itemSchema,
+  itemReactionSchema,
+  turnReactionSchema,
   sourcesSchema,
   personSchema,
   labelSchema,
@@ -106,6 +108,18 @@ router.delete(
   requireFeature('memory.edit'),
   validate(itemSchema),
   controller.remove,
+);
+router.put(
+  '/:personId/items/:sourceId/reaction',
+  guard,
+  validate(itemReactionSchema),
+  controller.reactToItem,
+);
+router.put(
+  '/:personId/talk/:turnId/reaction',
+  guard,
+  validate(turnReactionSchema),
+  controller.reactToTurn,
 );
 router.get('/:personId/space', guard, validate(spaceSchema), controller.space);
 export default router;

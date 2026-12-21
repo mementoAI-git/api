@@ -7,6 +7,7 @@ import * as contributions from './contributions';
 import * as settings from './settings';
 import * as activation from './activation';
 import * as talk from './talk';
+import * as reactions from './reactions';
 
 export async function list(req: IRequest, res: Response, next: NextFunction) {
   try {
@@ -28,7 +29,14 @@ export async function space(req: IRequest, res: Response, next: NextFunction) {
       limit: Number(req.query.limit),
       filter: String(req.query.filter),
     });
-    return responsHandler(res, 200, 'Shared space retrieved', data);
+    return responsHandler(res, 200, 'Shared space retrieved', {
+      ...data,
+      items: await reactions.withReactions(
+        data.shared_space_id,
+        req.auth.id,
+        data.items,
+      ),
+    });
   } catch (error) {
     next(error);
   }
@@ -319,6 +327,50 @@ export async function voiceStatus(
     return responsHandler(res, 200, 'Voice context available', {
       available: true,
     });
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function reactToItem(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return responsHandler(
+      res,
+      200,
+      req.body.emoji ? 'Reaction saved' : 'Reaction removed',
+      await reactions.reactToItem(
+        String(req.params.personId),
+        req.auth.id,
+        String(req.params.sourceId),
+        req.body.emoji,
+      ),
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function reactToTurn(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return responsHandler(
+      res,
+      200,
+      req.body.emoji ? 'Reaction saved' : 'Reaction removed',
+      await reactions.reactToTurn(
+        String(req.params.personId),
+        req.auth.id,
+        String(req.params.turnId),
+        req.body.emoji,
+      ),
+    );
   } catch (error) {
     next(error);
   }
