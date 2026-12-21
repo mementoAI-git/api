@@ -1,6 +1,8 @@
 import request from 'supertest';
 import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import {toPublicUser} from '../../src/contracts/public-user';
+import File from '../../src/module/database/model/file';
+import {resolveFileRequest} from '../../src/module/api/file/service';
 import {
   clearTestDatabase,
   closeTestDatabase,
@@ -109,5 +111,55 @@ describe('public user contract', () => {
     expect(response.body.data.two_factor).not.toHaveProperty('secret');
     expect(response.body.data.passkeys[0]).not.toHaveProperty('public_key');
     expect(response.body.data.passkeys[0]).not.toHaveProperty('counter');
+  });
+
+  it('returns a working link to an uploaded profile photo', async () => {
+    const user = await createUserFixture({picture: 'my-photo.jpg'});
+    const file = await File.create({
+      name: 'my-photo.jpg',
+      user: user.id,
+      type: 'image/jpeg',
+      size: 10,
+      access_mode: 'signed_only',
+    });
+
+    const response = await request(createTestApp())
+      .get('/users/profile')
+      .set('Authorization', `Bearer ${issueLegacyAccessToken(user)}`);
+
+    const url = new URL(response.body.data.picture_url);
+    expect(url.pathname).toMatch(/\/files\/my-photo\.jpg$/);
+    const resolved = await resolveFileRequest(
+      'my-photo.jpg',
+      Object.fromEntries(url.searchParams),
+    );
+    expect(resolved.file.id).toBe(file.id);
+    // The plain address the server used to build is refused.
+    await expect(resolveFileRequest('my-photo.jpg', {})).rejects.toThrow(
+      'A valid file capability is required',
+    );
+  });
+
+  it("keeps full photo URLs and never links to another member's file", async () => {
+    const google = await createUserFixture({
+      picture: 'https://example.com/me.jpg',
+    });
+    const other = await createUserFixture({picture: 'not-mine.jpg'});
+    await File.create({
+      name: 'not-mine.jpg',
+      user: google.id,
+      type: 'image/jpeg',
+      size: 10,
+      access_mode: 'signed_only',
+    });
+    const profile = (user: typeof google) =>
+      request(createTestApp())
+        .get('/users/profile')
+        .set('Authorization', `Bearer ${issueLegacyAccessToken(user)}`);
+
+    expect((await profile(google)).body.data.picture_url).toBe(
+      'https://example.com/me.jpg',
+    );
+    expect((await profile(other)).body.data.picture_url).toBeUndefined();
   });
 });
