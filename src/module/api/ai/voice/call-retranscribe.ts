@@ -7,11 +7,19 @@ import {
   ScribeWord,
   transcribeConversation,
 } from '../../../../services/asr/elevenlabs-scribe';
+import {
+  isFluidSpeechConfigured,
+  TimedWord,
+  transcribeWithFluidSpeech,
+} from '../../../../services/asr/fluid-speech';
 import logger from '../../../../utils/logger';
 
 type Speaker = 'user' | 'ai';
+/** A timed word and who said it. */
+type SpokenWord = TimedWord & {speaker: Speaker};
+type Engine = 'scribe' | 'fluid';
 
-/** Scribe must hear at least this share of the live transcript's words, or the live one stays. */
+/** The recording transcript must have at least this share of the live transcript's words, or the live one stays. */
 const MIN_WORD_SHARE = 0.6;
 /** A sentence ends here once it has at least this many words. */
 const MIN_SEGMENT_WORDS = 4;
@@ -19,6 +27,8 @@ const MIN_SEGMENT_WORDS = 4;
 const MATCH_WINDOW_S = 4;
 /** A live line of the person's counts as missed when less than this share of its words was heard there. */
 const MISSED_SHARE = 0.4;
+/** Above this many word pairs, matching words to the live transcript would use too much memory. */
+const MAX_ALIGNMENT_CELLS = 40_000_000;
 
 function words(text: string): string[] {
   return text
@@ -88,20 +98,89 @@ export function mapSpeakers(
 }
 
 /**
- * Turns Scribe's timed words into transcript segments: a new segment at each
+ * Who said each word, for an engine that doesn't know (the speech server):
+ * the words are matched in order against the live transcript, which does
+ * know, and a word with no match takes the speaker of the nearest matched
+ * word. Null when almost nothing matches.
+ */
+export function labelWordsFromLive(
+  heard: readonly TimedWord[],
+  live: readonly ITranscriptionSegment[],
+): SpokenWord[] | null {
+  const liveTokens = live.flatMap(line =>
+    words(line.text).map(token => ({token, speaker: line.speaker ?? 'user'})),
+  );
+  const heardTokens = heard.map(word => words(word.text)[0] ?? '');
+  const n = heardTokens.length;
+  const m = liveTokens.length;
+  if (!n || !m || n * m > MAX_ALIGNMENT_CELLS) return null;
+
+  // Longest common subsequence, then walk back to pair the matched words.
+  const width = m + 1;
+  const table = new Uint16Array((n + 1) * width);
+  for (let i = n - 1; i >= 0; i -= 1) {
+    for (let j = m - 1; j >= 0; j -= 1) {
+      table[i * width + j] =
+        heardTokens[i] && heardTokens[i] === liveTokens[j].token
+          ? table[(i + 1) * width + j + 1] + 1
+          : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
+    }
+  }
+  const matched: (Speaker | null)[] = new Array(n).fill(null);
+  let i = 0;
+  let j = 0;
+  let matches = 0;
+  while (i < n && j < m) {
+    if (heardTokens[i] && heardTokens[i] === liveTokens[j].token) {
+      matched[i] = liveTokens[j].speaker;
+      matches += 1;
+      i += 1;
+      j += 1;
+    } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) i += 1;
+    else j += 1;
+  }
+  if (matches < n * 0.3) return null;
+
+  return heard.map((word, index) => {
+    if (matched[index]) return {...word, speaker: matched[index]!};
+    let before = index - 1;
+    while (before >= 0 && !matched[before]) before -= 1;
+    let after = index + 1;
+    while (after < n && !matched[after]) after += 1;
+    const gapBefore = before >= 0 ? word.start - heard[before].end : Infinity;
+    const gapAfter = after < n ? heard[after].start - word.end : Infinity;
+    const nearest = gapBefore <= gapAfter ? before : after;
+    return {...word, speaker: matched[nearest] ?? 'user'};
+  });
+}
+
+/** Scribe's words with its speaker labels turned into the person and Memento. */
+export function labelScribeWords(
+  scribe: readonly ScribeWord[],
+  live: readonly ITranscriptionSegment[],
+): SpokenWord[] | null {
+  const speakers = mapSpeakers(scribe, live);
+  if (!speakers) return null;
+  return scribe.map(({speaker, ...word}) => ({
+    ...word,
+    speaker: speakers.get(speaker) ?? 'ai',
+  }));
+}
+
+/**
+ * Turns timed, labelled words into transcript segments: a new segment at each
  * change of speaker and at sentence ends, so the player can follow along.
  * Returns null when the result is not trustworthy enough to replace the live
  * transcript (too few words, or the speakers can't be told apart).
  */
-export function segmentsFromScribe(
-  scribe: readonly ScribeWord[],
+export function segmentsFromWords(
+  spoken: readonly SpokenWord[] | null,
   live: readonly ITranscriptionSegment[],
 ): ITranscriptionSegment[] | null {
   const liveWordCount = words(live.map(s => s.text).join(' ')).length;
-  if (!scribe.length || scribe.length < liveWordCount * MIN_WORD_SHARE)
+  if (!spoken?.length || spoken.length < liveWordCount * MIN_WORD_SHARE)
     return null;
-  const speakers = mapSpeakers(scribe, live);
-  if (!speakers) return null;
+  if (!spoken.some(word => word.speaker === 'user')) return null;
 
   const segments: ITranscriptionSegment[] = [];
   let current: {
@@ -121,11 +200,15 @@ export function segmentsFromScribe(
     }
     current = null;
   };
-  for (const word of scribe) {
-    const speaker = speakers.get(word.speaker) ?? 'ai';
-    if (current && current.speaker !== speaker) flush();
+  for (const word of spoken) {
+    if (current && current.speaker !== word.speaker) flush();
     if (!current)
-      current = {speaker, start: word.start, end: word.end, words: []};
+      current = {
+        speaker: word.speaker,
+        start: word.start,
+        end: word.end,
+        words: [],
+      };
     current.words.push(word.text);
     current.end = word.end;
     if (
@@ -135,23 +218,34 @@ export function segmentsFromScribe(
       flush();
   }
   flush();
-  return restoreMissedLines(segments, scribe, speakers, live);
+  return restoreMissedLines(segments, spoken, live);
+}
+
+export function segmentsFromScribe(
+  scribe: readonly ScribeWord[],
+  live: readonly ITranscriptionSegment[],
+): ITranscriptionSegment[] | null {
+  return segmentsFromWords(labelScribeWords(scribe, live), live);
+}
+
+export function segmentsFromFluid(
+  heard: readonly TimedWord[],
+  live: readonly ITranscriptionSegment[],
+): ITranscriptionSegment[] | null {
+  return segmentsFromWords(labelWordsFromLive(heard, live), live);
 }
 
 /**
- * Scribe can drop a person's words where they talk over Memento. A line of
+ * An engine can drop a person's words where they talk over Memento. A line of
  * theirs from the live transcript with almost nothing from them in the
  * recording transcript around the same time is put back, at its live time.
  */
 function restoreMissedLines(
   segments: ITranscriptionSegment[],
-  scribe: readonly ScribeWord[],
-  speakers: Map<string, Speaker>,
+  spoken: readonly SpokenWord[],
   live: readonly ITranscriptionSegment[],
 ): ITranscriptionSegment[] {
-  const userWords = scribe.filter(
-    word => speakers.get(word.speaker) === 'user',
-  );
+  const userWords = spoken.filter(word => word.speaker === 'user');
   const restored = live.flatMap(line => {
     const text = line.text.replace(/^[\s.,;:!?…\-–—]+/, '').trim();
     const said = new Set(words(text));
@@ -225,6 +319,33 @@ async function readAudio(
 }
 
 /**
+ * Transcribes the recording with ElevenLabs Scribe, or, when Scribe isn't set
+ * up or fails (out of credit, down), with our own speech server.
+ */
+async function transcribeRecording(
+  audio: Buffer,
+  type: string,
+  name: string,
+  live: readonly ITranscriptionSegment[],
+): Promise<{engine: Engine; segments: ITranscriptionSegment[] | null} | null> {
+  if (isScribeConfigured()) {
+    try {
+      const scribe = await transcribeConversation(audio, type, name);
+      return {engine: 'scribe', segments: segmentsFromScribe(scribe, live)};
+    } catch (error) {
+      if (!isFluidSpeechConfigured()) throw error;
+      logger.warn(
+        {reason: String((error as Error)?.message ?? error).slice(0, 200)},
+        'Scribe failed; transcribing the call on the speech server instead',
+      );
+    }
+  }
+  if (!isFluidSpeechConfigured()) return null;
+  const heard = await transcribeWithFluidSpeech(audio, type);
+  return {engine: 'fluid', segments: segmentsFromFluid(heard, live)};
+}
+
+/**
  * Replaces a saved call's live transcript with a careful one made from the
  * recording. The live transcript is kept on the file as `live_segments`. The
  * story's text is updated too, unless the person has edited it since.
@@ -235,41 +356,37 @@ export async function retranscribeCallRecording(input: {
   /** The story body as first saved; it is only replaced while unchanged. */
   originalBody: string;
 }): Promise<'replaced' | 'kept' | 'skipped'> {
-  if (!isScribeConfigured()) return 'skipped';
+  if (!isScribeConfigured() && !isFluidSpeechConfigured()) return 'skipped';
   const file = await File.findById(input.fileId).lean();
   const live = file?.transcription?.segments ?? [];
   if (!file || file.deleted || !String(file.type).startsWith('audio/'))
     return 'skipped';
-  if (file.transcription?.source === 'scribe') return 'skipped';
+  const source = file.transcription?.source;
+  if (source === 'scribe' || source === 'fluid') return 'skipped';
 
   const audio = await readAudio(file.name, file.provider, file.type);
-  const scribe = await transcribeConversation(audio, file.type, file.name);
-  const segments = segmentsFromScribe(scribe, live);
-  if (!segments) {
+  const result = await transcribeRecording(audio, file.type, file.name, live);
+  if (!result) return 'skipped';
+  if (!result.segments) {
     logger.warn(
-      {
-        fileId: input.fileId,
-        scribeWords: scribe.length,
-        liveSegments: live.length,
-      },
+      {fileId: input.fileId, engine: result.engine, liveSegments: live.length},
       'Kept the live call transcript: the recording transcript did not look reliable',
     );
     return 'kept';
   }
 
-  const {fullText, html} = callTranscriptText(segments);
+  const {fullText, html} = callTranscriptText(result.segments);
   await File.updateOne(
     {_id: input.fileId},
     {
       $set: {
         'transcription.full_text': fullText,
-        'transcription.segments': segments,
-        'transcription.source': 'scribe',
+        'transcription.segments': result.segments,
+        'transcription.source': result.engine,
         'transcription.live_segments': live,
       },
     },
   );
-  // A note about missing audio would follow the transcript; there is audio here.
   await Memory.updateOne(
     {_id: input.memoryId, body: input.originalBody},
     {$set: {body: html}},

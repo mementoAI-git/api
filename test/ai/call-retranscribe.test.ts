@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
 import {
   callTranscriptText,
+  labelWordsFromLive,
   mapSpeakers,
+  segmentsFromFluid,
   segmentsFromScribe,
 } from '../../src/module/api/ai/voice/call-retranscribe';
 import type {ScribeWord} from '../../src/services/asr/elevenlabs-scribe';
@@ -110,5 +112,58 @@ describe('callTranscriptText', () => {
     expect(html).toContain(
       '<p><strong>You</strong> It was good. I went home to see my family.</p>',
     );
+  });
+});
+
+/** Timed words without speakers, as the speech server returns them. */
+function heard(start: number, text: string) {
+  return say('none', start, text).map(({text, start, end}) => ({
+    text,
+    start,
+    end,
+  }));
+}
+
+describe('labelWordsFromLive', () => {
+  it("takes each word's speaker from the matching live words", () => {
+    const words = [
+      ...heard(0, 'Hello there, how was your trip?'),
+      ...heard(4, 'It was good. I went home to see my family.'),
+    ];
+    const labelled = labelWordsFromLive(words, live)!;
+    expect(labelled.slice(0, 6).every(w => w.speaker === 'ai')).toBe(true);
+    expect(labelled.slice(6).every(w => w.speaker === 'user')).toBe(true);
+  });
+
+  it('gives a misheard word the speaker of its nearest neighbour', () => {
+    const words = heard(4, 'It was good. I went home to sea my family.');
+    expect(labelWordsFromLive(words, live)!.map(w => w.speaker)).toEqual(
+      new Array(10).fill('user'),
+    );
+  });
+
+  it('gives up when almost nothing matches', () => {
+    expect(
+      labelWordsFromLive(heard(0, 'Completely different words here'), live),
+    ).toBeNull();
+  });
+});
+
+describe('segmentsFromFluid', () => {
+  it('builds labelled segments from unlabelled words', () => {
+    const words = [
+      ...heard(0, 'Hello there, how was your trip?'),
+      ...heard(4, 'It was good. I went home to see my family.'),
+      ...heard(10, 'That sounds lovely. What did you do?'),
+      ...heard(15, 'Mostly ate and slept, honestly.'),
+    ];
+    expect(
+      callTranscriptText(segmentsFromFluid(words, live)!).fullText.split('\n'),
+    ).toEqual([
+      'Memento: Hello there, how was your trip?',
+      'You: It was good. I went home to see my family.',
+      'Memento: That sounds lovely. What did you do?',
+      'You: Mostly ate and slept, honestly.',
+    ]);
   });
 });

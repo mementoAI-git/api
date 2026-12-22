@@ -1,0 +1,10 @@
+{
+  "name": "memento-speech-server",
+  "private": true,
+  "type": "module",
+  "description": "Transcribes recorded voice calls with Fluid Speech Pro when ElevenLabs Scribe can't.",
+  "engines": {"node": ">=20"},
+  "dependencies": {
+    "sherpa-onnx-node": "2.0.4"
+  }
+}

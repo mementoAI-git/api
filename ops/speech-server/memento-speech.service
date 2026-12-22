@@ -1,0 +1,27 @@
+[Unit]
+Description=Memento speech server (Fluid Speech Pro via sherpa-onnx)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=memento-speech
+Group=memento-speech
+EnvironmentFile=/etc/memento-speech.env
+WorkingDirectory=/opt/memento-speech
+ExecStart=/usr/bin/node /opt/memento-speech/server.mjs
+Restart=always
+RestartSec=2
+# Hardening: the service only needs its code, models, ffmpeg and a temp dir.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/opt/memento-speech
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+# The model takes about 0.9 GB; a long recording adds a few hundred MB.
+MemoryMax=3G
+
+[Install]
+WantedBy=multi-user.target
