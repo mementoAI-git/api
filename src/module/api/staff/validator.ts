@@ -68,8 +68,28 @@ export const accountListSchema = z
   .object({
     search: z.string().trim().max(254).default(''),
     page: z.coerce.number().int().min(1).max(1000).default(1),
+    status: z.enum(['active', 'suspended', 'deleting', 'deleted']).optional(),
   })
   .strict();
+export const accountActionSchema = z
+  .object({reason: z.string().trim().max(500).optional()})
+  .strict();
+export function validateAccountAction(
+  req: Request,
+  _res: Response,
+  next: NextFunction,
+) {
+  const actions = [
+    'suspend',
+    'unsuspend',
+    'delete',
+    'cancel-deletion',
+    'send-recovery',
+  ];
+  if (!actions.includes(String(req.params.action)))
+    return next(new BadRequestException('Unknown account action'));
+  next();
+}
 export function validateAccountId(
   req: Request,
   _res: Response,
