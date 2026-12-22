@@ -36,6 +36,22 @@ d58544679ea4bc6ac563d1f545eb7d474bd6cfa467f0a6e2c1dc1c7d37e3c35d  vocab.txt
 9e2449e1087496d8d4caba907f23e0bd3f78d91fa552479bb9c23ac09cbb1fd6  silero_vad.onnx
 ```
 
+## How it is installed now
+
+The dev deploy (`.github/workflows/deploy-dev.yml`, step "Install speech
+server") runs `install.sh` on the API box. It prints the box's cores and
+memory, installs only when at least 2.5 GB is free (or the server already
+runs), downloads and checks the model files once, starts the server under PM2
+as `memento-speech` on 127.0.0.1:8791 (two threads), and writes
+`SPEECH_SERVER_URL` and `SPEECH_SERVER_TOKEN` into the dev API's `.env`. The
+step can fail without failing the deploy. ffmpeg comes from `ffmpeg-static`,
+so no system packages or root access are needed.
+
+The production API on the same box gets the same two lines once the prod
+deploy has the step too.
+
+The sections below are for running it on a separate machine instead.
+
 ## Machine
 
 x86_64 Linux, 4+ cores and 4 GB+ RAM free. It can share the embedding box if

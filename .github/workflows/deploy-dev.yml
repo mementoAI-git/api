@@ -177,6 +177,7 @@ jobs:
           cp .npmrc release/.npmrc
           cp openapi.json release/openapi.json
           cp openapi.sha256 release/openapi.sha256
+          cp -a ops/speech-server release/speech-server
 
           node <<'NODE'
           const fs = require('fs');
@@ -657,6 +658,42 @@ jobs:
           echo "PM2 executable: $(command -v pm2)"
 
           echo "Release runtime prepared successfully."
+          REMOTE
+
+      # ────────────────────────────────────────────────────────
+      # Speech server (FluidVoice's open model) on this box: the
+      # fallback for call transcripts when Scribe can't. Prints the
+      # box's memory, installs only when there is room, and points
+      # the .env at it before activation. Never blocks the deploy.
+      # ────────────────────────────────────────────────────────
+      - name: Install speech server
+        continue-on-error: true
+        timeout-minutes: 20
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          ssh \
+            -T \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=3 \
+            -i ~/.ssh/deploy_key \
+            -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" \
+            "bash -s -- '$RELEASE_ID' '$DEPLOY_ROOT'" <<'REMOTE'
+          set -euo pipefail
+          RELEASE_DIR="$2/releases/$1"
+          export NVM_DIR="$HOME/.nvm"
+          # nvm itself is not fully compatible with `set -u`.
+          set +u
+          . "$NVM_DIR/nvm.sh"
+          cd "$RELEASE_DIR"
+          nvm use >/dev/null
+          set -u
+          bash "$RELEASE_DIR/speech-server/install.sh" "$2/.env"
           REMOTE
 
       # ────────────────────────────────────────────────────────
