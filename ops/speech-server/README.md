@@ -1,15 +1,25 @@
 # Speech server
 
-Transcribes recorded voice calls with **Fluid Speech Pro**, the open speech
-model behind FluidVoice, when ElevenLabs Scribe can't (no key, out of credit,
-or down). The API sends it the recording after a call is saved
-(`src/module/api/ai/voice/call-retranscribe.ts`); it returns timed words, and
-the API works out who said each one by matching them to the live transcript.
+Runs **Fluid Speech Pro**, the open speech model behind FluidVoice, for the
+API. It returns timed words; the API decides speakers and tidies the text.
+
+- **Call recordings**: when ElevenLabs Scribe can't (no key, out of credit,
+  down). Speakers come from matching the words to the live transcript
+  (`src/module/api/ai/voice/call-retranscribe.ts`).
+- **Saved recordings and chat dictation**: when Gemini can't. Recordings then
+  get a careful mishearing pass; dictation the usual tidy-up
+  (`src/services/asr/fluid-fallback.ts`).
+- **Timings for saved recordings**: after Gemini transcribes one, its
+  sentences are re-timed from this server's word timings, so the player's
+  highlight follows the audio (`src/services/asr/fluid-timing.ts`).
 
 Nothing runs on people's phones: the app only uploads the recording, as before.
 
 - Speed: about 4–5× faster than real time on an 8-core CPU, so a 15-minute
-  call takes 3–4 minutes. One recording at a time; up to 4 wait in line.
+  call takes 3–4 minutes.
+- Two lanes, one job each at a time and up to 4 waiting: `fast` for dictation
+  clips (20 MB max), `normal` for the rest. They take turns one stretch of
+  speech at a time, so dictation never waits behind a whole call.
 - Memory: about 0.9 GB with the model loaded.
 - Inputs pass through in memory only; nothing is logged but sizes and timings.
 

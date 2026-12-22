@@ -2,15 +2,18 @@
 /**
  * Memento speech server: keeps Fluid Speech Pro (FluidVoice's open speech
  * model, a Parakeet TDT fine-tune, CC BY 4.0) loaded and transcribes recorded
- * voice calls when ElevenLabs Scribe can't. It returns timed words only; the
- * API works out who said each one.
+ * audio when the API's usual engines can't: call recordings (after ElevenLabs
+ * Scribe), saved recordings and chat dictation (after Gemini). It returns
+ * timed words only; the API decides speakers and tidies the text.
  *
- * One recording at a time: a long call takes minutes of CPU, and two at once
- * would only make both slower. A few more can wait in line.
+ * Two lanes, one recording at a time in each. "fast" is for short dictation
+ * clips; "normal" for recordings and calls, which can take minutes. Work runs
+ * one stretch of speech at a time and the lanes take turns, so a clip never
+ * waits behind a whole call: at most behind one stretch (~20 s of audio).
  *
- *   POST /v1/transcribe   body: the audio file (any format ffmpeg reads)
+ *   POST /v1/transcribe?lane=fast|normal   body: the audio (any format ffmpeg reads)
  *                         -> {words: [{text, start, end}], duration}
- *   GET  /health          -> {ready, busy, waiting}
+ *   GET  /health          -> {ready, lanes: {fast, normal}}
  *
  * Every request needs "Authorization: Bearer $SPEECH_SERVER_TOKEN".
  * Never logs audio, text or paths: only sizes and timings.
@@ -33,6 +36,8 @@ const SAMPLE_RATE = 16000;
 /** Recordings over this are refused; a call is capped well below it. */
 const MAX_BODY_BYTES = 300 * 1024 * 1024;
 const MAX_WAITING = 4;
+/** Fast-lane clips are dictation; anything bigger belongs in the normal lane. */
+const MAX_FAST_BYTES = 20 * 1024 * 1024;
 /** Silero VAD works on 512-sample windows at 16 kHz. */
 const VAD_WINDOW = 512;
 
@@ -120,43 +125,54 @@ function decodeAudio(audio) {
   });
 }
 
+/** Lets the other lane, /health and incoming requests run between stretches. */
+const yieldTurn = () => new Promise(resolve => setImmediate(resolve));
+
 /**
  * Splits the recording at pauses and transcribes each stretch of speech.
  * Tokens that start with a space begin a new word; each word runs from its
  * first token's start to its last token's end.
  */
-function transcribe(samples) {
+async function transcribe(samples) {
   const vad = createVad();
   const words = [];
-  const drain = () => {
-    while (!vad.isEmpty()) {
-      const segment = vad.front();
-      vad.pop();
-      const offset = segment.start / SAMPLE_RATE;
-      const stream = recognizer.createStream();
-      stream.acceptWaveform({sampleRate: SAMPLE_RATE, samples: segment.samples});
-      recognizer.decode(stream);
-      const result = recognizer.getResult(stream);
-      result.tokens.forEach((piece, index) => {
-        const start = offset + (result.timestamps[index] ?? 0);
-        const end = start + (result.durations?.[index] ?? 0.08);
-        const last = words[words.length - 1];
-        if (piece.startsWith(' ') || !last || last.segment !== segment.start) {
-          const text = piece.trim();
-          if (text) words.push({text, start, end, segment: segment.start});
-        } else {
-          last.text += piece;
-          last.end = end;
-        }
-      });
-    }
-  };
+  const stretches = [];
   for (let i = 0; i + VAD_WINDOW <= samples.length; i += VAD_WINDOW) {
     vad.acceptWaveform(samples.subarray(i, i + VAD_WINDOW));
-    drain();
+    while (!vad.isEmpty()) {
+      stretches.push(vad.front());
+      vad.pop();
+    }
   }
   vad.flush();
-  drain();
+  while (!vad.isEmpty()) {
+    stretches.push(vad.front());
+    vad.pop();
+  }
+  for (const stretch of stretches) {
+    await yieldTurn();
+    const offset = stretch.start / SAMPLE_RATE;
+    const stream = recognizer.createStream();
+    stream.acceptWaveform({sampleRate: SAMPLE_RATE, samples: stretch.samples});
+    recognizer.decode(stream);
+    const result = recognizer.getResult(stream);
+    let first = true;
+    result.tokens.forEach((piece, index) => {
+      const start = offset + (result.timestamps[index] ?? 0);
+      const end = start + (result.durations?.[index] ?? 0.08);
+      const last = words[words.length - 1];
+      if (first || piece.startsWith(' ') || !last) {
+        const text = piece.trim();
+        if (text) {
+          words.push({text, start, end});
+          first = false;
+        }
+      } else {
+        last.text += piece;
+        last.end = end;
+      }
+    });
+  }
   return words.map(({text, start, end}) => ({
     text,
     start: Math.round(start * 100) / 100,
@@ -164,31 +180,32 @@ function transcribe(samples) {
   }));
 }
 
-// One job at a time, in arrival order.
-let busy = false;
-const waiting = [];
-function runExclusive(job) {
-  return new Promise((resolve, reject) => {
-    waiting.push({job, resolve, reject});
-    pump();
-  });
-}
-function pump() {
-  if (busy || !waiting.length) return;
-  const {job, resolve, reject} = waiting.shift();
-  busy = true;
-  // Let the response for /health and queued requests flush before blocking.
-  setImmediate(async () => {
-    try {
-      resolve(await job());
-    } catch (error) {
-      reject(error);
-    } finally {
-      busy = false;
+/** One job at a time per lane, in arrival order. */
+function createLane() {
+  const lane = {busy: false, waiting: []};
+  const pump = () => {
+    if (lane.busy || !lane.waiting.length) return;
+    const {job, resolve, reject} = lane.waiting.shift();
+    lane.busy = true;
+    setImmediate(async () => {
+      try {
+        resolve(await job());
+      } catch (error) {
+        reject(error);
+      } finally {
+        lane.busy = false;
+        pump();
+      }
+    });
+  };
+  lane.run = job =>
+    new Promise((resolve, reject) => {
+      lane.waiting.push({job, resolve, reject});
       pump();
-    }
-  });
+    });
+  return lane;
 }
+const lanes = {fast: createLane(), normal: createLane()};
 
 function authorized(request) {
   const given = Buffer.from(request.headers.authorization || '');
@@ -219,24 +236,34 @@ function readBody(request) {
 
 const server = http.createServer(async (request, response) => {
   if (!authorized(request)) return send(response, 401, {error: 'unauthorized'});
-  if (request.method === 'GET' && request.url === '/health') {
-    return send(response, 200, {ready: true, busy, waiting: waiting.length});
+  const url = new URL(request.url || '/', 'http://localhost');
+  if (request.method === 'GET' && url.pathname === '/health') {
+    const state = lane => ({busy: lane.busy, waiting: lane.waiting.length});
+    return send(response, 200, {
+      ready: true,
+      lanes: {fast: state(lanes.fast), normal: state(lanes.normal)},
+    });
   }
-  if (request.method !== 'POST' || request.url !== '/v1/transcribe') {
+  if (request.method !== 'POST' || url.pathname !== '/v1/transcribe') {
     return send(response, 404, {error: 'not found'});
   }
-  if (waiting.length >= MAX_WAITING) return send(response, 503, {error: 'busy'});
+  const laneName = url.searchParams.get('lane') === 'fast' ? 'fast' : 'normal';
+  const lane = lanes[laneName];
+  if (lane.waiting.length >= MAX_WAITING) return send(response, 503, {error: 'busy'});
   const started = Date.now();
   try {
     const audio = await readBody(request);
-    const {words, duration} = await runExclusive(async () => {
+    if (laneName === 'fast' && audio.length > MAX_FAST_BYTES) {
+      return send(response, 413, {error: 'too large for the fast lane'});
+    }
+    const {words, duration} = await lane.run(async () => {
       const samples = await decodeAudio(audio);
-      return {words: transcribe(samples), duration: samples.length / SAMPLE_RATE};
+      return {words: await transcribe(samples), duration: samples.length / SAMPLE_RATE};
     });
-    log('transcribed', {bytes: audio.length, audio_s: Math.round(duration), words: words.length, ms: Date.now() - started});
+    log('transcribed', {lane: laneName, bytes: audio.length, audio_s: Math.round(duration), words: words.length, ms: Date.now() - started});
     send(response, 200, {words, duration});
   } catch (error) {
-    log('failed', {ms: Date.now() - started, reason: String(error?.message ?? error).slice(0, 200)});
+    log('failed', {lane: laneName, ms: Date.now() - started, reason: String(error?.message ?? error).slice(0, 200)});
     send(response, error?.status ?? 500, {error: 'transcription failed'});
   }
 });

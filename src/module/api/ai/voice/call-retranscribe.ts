@@ -1,7 +1,5 @@
-import type {Readable} from 'stream';
 import File, {ITranscriptionSegment} from '../../../database/model/file';
 import Memory from '../../../database/model/memory';
-import {getFile} from '../../../../services/storage';
 import {
   isScribeConfigured,
   ScribeWord,
@@ -12,6 +10,12 @@ import {
   TimedWord,
   transcribeWithFluidSpeech,
 } from '../../../../services/asr/fluid-speech';
+import {alignWords, plainWords} from '../../../../services/asr/align-words';
+import {
+  readStoredAudio,
+  refreshAfterTranscriptChange,
+} from '../../../../services/asr/transcript-follow-up';
+import {queueSummarization} from '../../../../services/queues/summarization';
 import logger from '../../../../utils/logger';
 
 type Speaker = 'user' | 'ai';
@@ -27,16 +31,8 @@ const MIN_SEGMENT_WORDS = 4;
 const MATCH_WINDOW_S = 4;
 /** A live line of the person's counts as missed when less than this share of its words was heard there. */
 const MISSED_SHARE = 0.4;
-/** Above this many word pairs, matching words to the live transcript would use too much memory. */
-const MAX_ALIGNMENT_CELLS = 40_000_000;
 
-function words(text: string): string[] {
-  return text
-    .toLocaleLowerCase()
-    .replace(/[^\p{L}\p{N}'\s]/gu, ' ')
-    .split(/\s+/)
-    .filter(Boolean);
-}
+const words = plainWords;
 
 function bigrams(tokens: string[]): Set<string> {
   const set = new Set<string>();
@@ -112,33 +108,16 @@ export function labelWordsFromLive(
   );
   const heardTokens = heard.map(word => words(word.text)[0] ?? '');
   const n = heardTokens.length;
-  const m = liveTokens.length;
-  if (!n || !m || n * m > MAX_ALIGNMENT_CELLS) return null;
-
-  // Longest common subsequence, then walk back to pair the matched words.
-  const width = m + 1;
-  const table = new Uint16Array((n + 1) * width);
-  for (let i = n - 1; i >= 0; i -= 1) {
-    for (let j = m - 1; j >= 0; j -= 1) {
-      table[i * width + j] =
-        heardTokens[i] && heardTokens[i] === liveTokens[j].token
-          ? table[(i + 1) * width + j + 1] + 1
-          : Math.max(table[(i + 1) * width + j], table[i * width + j + 1]);
-    }
-  }
-  const matched: (Speaker | null)[] = new Array(n).fill(null);
-  let i = 0;
-  let j = 0;
-  let matches = 0;
-  while (i < n && j < m) {
-    if (heardTokens[i] && heardTokens[i] === liveTokens[j].token) {
-      matched[i] = liveTokens[j].speaker;
-      matches += 1;
-      i += 1;
-      j += 1;
-    } else if (table[(i + 1) * width + j] >= table[i * width + j + 1]) i += 1;
-    else j += 1;
-  }
+  if (!n || !liveTokens.length) return null;
+  const pairs = alignWords(
+    heardTokens,
+    liveTokens.map(live => live.token),
+  );
+  if (!pairs) return null;
+  const matched: (Speaker | null)[] = pairs.map(pair =>
+    pair === null ? null : liveTokens[pair].speaker,
+  );
+  const matches = matched.filter(Boolean).length;
   if (matches < n * 0.3) return null;
 
   return heard.map((word, index) => {
@@ -305,19 +284,6 @@ export function callTranscriptText(segments: readonly ITranscriptionSegment[]) {
   };
 }
 
-async function readAudio(
-  name: string,
-  provider: Parameters<typeof getFile>[2],
-  type: string,
-) {
-  const response = await getFile(name, undefined, provider, type);
-  if (!response.Body) throw new Error('Recording not found in storage');
-  const chunks: Uint8Array[] = [];
-  for await (const chunk of response.Body as Readable)
-    chunks.push(chunk as Uint8Array);
-  return Buffer.concat(chunks);
-}
-
 /**
  * Transcribes the recording with ElevenLabs Scribe, or, when Scribe isn't set
  * up or fails (out of credit, down), with our own speech server.
@@ -364,7 +330,7 @@ export async function retranscribeCallRecording(input: {
   const source = file.transcription?.source;
   if (source === 'scribe' || source === 'fluid') return 'skipped';
 
-  const audio = await readAudio(file.name, file.provider, file.type);
+  const audio = await readStoredAudio(file);
   const result = await transcribeRecording(audio, file.type, file.name, live);
   if (!result) return 'skipped';
   if (!result.segments) {
@@ -387,9 +353,17 @@ export async function retranscribeCallRecording(input: {
       },
     },
   );
-  await Memory.updateOne(
+  const story = await Memory.updateOne(
     {_id: input.memoryId, body: input.originalBody},
     {$set: {body: html}},
   );
+  // The story's summary is redone from the new text; search, long-term
+  // memory and your Memento's picture of the member catch up too.
+  if (story.modifiedCount) void queueSummarization(input.memoryId, 'story');
+  await refreshAfterTranscriptChange({
+    userId: String(file.user),
+    fileId: input.fileId,
+    memoryIds: [input.memoryId],
+  });
   return 'replaced';
 }

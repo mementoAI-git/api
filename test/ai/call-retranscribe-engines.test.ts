@@ -6,7 +6,19 @@ const engines = vi.hoisted(() => ({
   scribe: vi.fn(),
   fluid: vi.fn(),
   fileUpdate: vi.fn(),
-  memoryUpdate: vi.fn(),
+  memoryUpdate: vi.fn(async () => ({modifiedCount: 1})),
+  refresh: vi.fn(async () => undefined),
+  summarize: vi.fn(async () => undefined),
+}));
+
+vi.mock('../../src/services/asr/transcript-follow-up', async () => {
+  const actual = await vi.importActual<
+    typeof import('../../src/services/asr/transcript-follow-up')
+  >('../../src/services/asr/transcript-follow-up');
+  return {...actual, refreshAfterTranscriptChange: engines.refresh};
+});
+vi.mock('../../src/services/queues/summarization', () => ({
+  queueSummarization: engines.summarize,
 }));
 
 vi.mock('../../src/services/asr/elevenlabs-scribe', () => ({
@@ -28,6 +40,7 @@ vi.mock('../../src/module/database/model/file', () => ({
   default: {
     findById: () => ({
       lean: async () => ({
+        user: 'u1',
         name: 'call.wav',
         type: 'audio/wav',
         provider: 's3',
@@ -92,6 +105,12 @@ describe('retranscribeCallRecording engines', () => {
         },
       },
     );
+    expect(engines.summarize).toHaveBeenCalledWith('m1', 'story');
+    expect(engines.refresh).toHaveBeenCalledWith({
+      userId: 'u1',
+      fileId: 'f1',
+      memoryIds: ['m1'],
+    });
   });
 
   it('uses the speech server when Scribe is not set up', async () => {

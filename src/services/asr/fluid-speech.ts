@@ -5,6 +5,8 @@ export type TimedWord = {text: string; start: number; end: number};
 
 /** A long call can take several minutes on the speech server's CPU. */
 const TIMEOUT_MS = 30 * 60_000;
+/** A dictation clip that takes longer than this is better reported as failed. */
+const FAST_TIMEOUT_MS = 60_000;
 
 export function isFluidSpeechConfigured(): boolean {
   return Boolean(SPEECH_SERVER_URL && SPEECH_SERVER_TOKEN);
@@ -17,12 +19,14 @@ export function isFluidSpeechConfigured(): boolean {
 export async function transcribeWithFluidSpeech(
   audio: Buffer,
   mimeType: string,
+  /** "fast" for short dictation clips, so they don't wait behind recordings. */
+  lane: 'fast' | 'normal' = 'normal',
 ): Promise<TimedWord[]> {
   if (!SPEECH_SERVER_URL || !SPEECH_SERVER_TOKEN) {
     throw new Error('The speech server is not configured');
   }
   const response = await fetch(
-    `${SPEECH_SERVER_URL.replace(/\/$/, '')}/v1/transcribe`,
+    `${SPEECH_SERVER_URL.replace(/\/$/, '')}/v1/transcribe?lane=${lane}`,
     {
       method: 'POST',
       headers: {
@@ -30,7 +34,9 @@ export async function transcribeWithFluidSpeech(
         'content-type': mimeType,
       },
       body: new Uint8Array(audio),
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(
+        lane === 'fast' ? FAST_TIMEOUT_MS : TIMEOUT_MS,
+      ),
     },
   );
   if (!response.ok) {
