@@ -1,7 +1,8 @@
 import express from 'express';
 import {decode} from 'jsonwebtoken';
+import dayjs from 'dayjs';
 import request from 'supertest';
-import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
+import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import requestContext from '../../src/middleware/request-context';
 import guard from '../../src/middleware/gaurd';
 import errorHandler from '../../src/middleware/error-handler';
@@ -59,6 +60,45 @@ describe('session revocation enforcement', () => {
     expect((await protectedRequest(issueLegacyAccessToken(user))).status).toBe(
       200,
     );
+  });
+
+  it('records the day a returning member was last seen', async () => {
+    const user = await createUserFixture({last_seen: '2025-01-01'});
+    const session = await createSession(user, context);
+    const before = await User.findById(user.id).lean();
+
+    expect((await protectedRequest(session.access_token)).status).toBe(200);
+
+    const after = await User.findById(user.id).lean();
+    expect(after?.last_seen).toBe(dayjs().format('YYYY-MM-DD'));
+    expect(after).toMatchObject({
+      updated_at: (before as unknown as {updated_at: Date}).updated_at,
+    });
+  });
+
+  it('does not record a rejected session as seen', async () => {
+    const user = await createUserFixture({last_seen: '2025-01-01'});
+    const session = await createSession(user, context);
+    const claims = decode(session.access_token) as SessionClaims;
+    await revokeSession(user.id, claims.sid!);
+
+    expect((await protectedRequest(session.access_token)).status).toBe(401);
+    expect((await User.findById(user.id).lean())?.last_seen).toBe('2025-01-01');
+  });
+
+  it('keeps members signed in when last seen cannot be saved', async () => {
+    const user = await createUserFixture({last_seen: '2025-01-01'});
+    const session = await createSession(user, context);
+    const update = vi
+      .spyOn(User, 'updateOne')
+      .mockRejectedValueOnce(new Error('write failed'));
+
+    try {
+      expect((await protectedRequest(session.access_token)).status).toBe(200);
+      expect(update).toHaveBeenCalledOnce();
+    } finally {
+      update.mockRestore();
+    }
   });
 
   it('rejects a refresh token sent as the access token', async () => {

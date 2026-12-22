@@ -1,4 +1,4 @@
-import type {ClientSession} from 'mongoose';
+import mongoose, {type ClientSession} from 'mongoose';
 import Beneficiary from '../../database/model/beneficiary';
 import Capsule from '../../database/model/capsule';
 import Subscription from '../../database/model/subscription';
@@ -72,37 +72,60 @@ export async function applyUsageDelta(
   );
 }
 
+/**
+ * Recomputes the counted limits from the documents they count.
+ *
+ * Reads and the write share one snapshot transaction. acquireUsageSlot and
+ * applyUsageDelta also write the Usage document, so a concurrent invite,
+ * delete or capsule change makes one side retry instead of being overwritten
+ * with a count taken before it landed.
+ */
 export async function reconcileUsageCounts(userId: string): Promise<boolean> {
-  const [beneficiaryCount, timedMessageCount, timeCapsuleCount, current] =
-    await Promise.all([
-      Beneficiary.countDocuments({
-        benefactor: userId,
-        status: {$ne: 'removed'},
-      }),
-      Capsule.countDocuments({user: userId, status: 'scheduled'}),
-      Capsule.countDocuments({user: userId, status: {$ne: 'received'}}),
-      Usage.findOne({user_id: userId})
-        .select('beneficiary_count timed_message_count time_capsule_count')
-        .lean(),
-    ]);
-  const drifted =
-    !current ||
-    current.beneficiary_count !== beneficiaryCount ||
-    current.timed_message_count !== timedMessageCount ||
-    current.time_capsule_count !== timeCapsuleCount;
-  await Usage.findOneAndUpdate(
-    {user_id: userId},
-    {
-      $set: {
-        beneficiary_count: beneficiaryCount,
-        timed_message_count: timedMessageCount,
-        time_capsule_count: timeCapsuleCount,
-        last_updated: new Date(),
+  const session = await mongoose.startSession();
+  let drifted = false;
+  try {
+    await session.withTransaction(
+      async () => {
+        const beneficiaryCount = await Beneficiary.countDocuments({
+          benefactor: userId,
+          status: {$ne: 'removed'},
+        }).session(session);
+        const timedMessageCount = await Capsule.countDocuments({
+          user: userId,
+          status: 'scheduled',
+        }).session(session);
+        const timeCapsuleCount = await Capsule.countDocuments({
+          user: userId,
+          status: {$ne: 'received'},
+        }).session(session);
+        const current = await Usage.findOne({user_id: userId})
+          .select('beneficiary_count timed_message_count time_capsule_count')
+          .session(session)
+          .lean();
+        drifted =
+          !current ||
+          current.beneficiary_count !== beneficiaryCount ||
+          current.timed_message_count !== timedMessageCount ||
+          current.time_capsule_count !== timeCapsuleCount;
+        await Usage.updateOne(
+          {user_id: userId},
+          {
+            $set: {
+              beneficiary_count: beneficiaryCount,
+              timed_message_count: timedMessageCount,
+              time_capsule_count: timeCapsuleCount,
+              last_updated: new Date(),
+            },
+            $setOnInsert: {user_id: userId},
+          },
+          {upsert: true, session},
+        );
       },
-      $setOnInsert: {user_id: userId},
-    },
-    {upsert: true},
-  );
+      {readConcern: {level: 'snapshot'}, writeConcern: {w: 'majority'}},
+    );
+  } finally {
+    await session.endSession();
+  }
   return drifted;
 }
 

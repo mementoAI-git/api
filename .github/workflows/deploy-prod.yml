@@ -419,6 +419,69 @@ jobs:
           REMOTE
 
       # ────────────────────────────────────────────────────────
+      # Staff console settings: GitHub secrets -> server .env.
+      # Both or neither: the API refuses to start with only one.
+      # The address stays a secret because this repository is
+      # public. Changing the key makes every staff member enrol
+      # their authenticator again.
+      # ────────────────────────────────────────────────────────
+      - name: Sync staff console settings
+        shell: bash
+        env:
+          STAFF_ORIGIN: ${{ secrets.STAFF_ORIGIN_PROD }}
+          STAFF_TOTP_KEY: ${{ secrets.STAFF_TOTP_KEY_PROD }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "$STAFF_ORIGIN" ] || [ -z "$STAFF_TOTP_KEY" ]; then
+            echo "::warning::Staff console secrets are not both set; the .env was left unchanged."
+            exit 0
+          fi
+
+          # Strict formats keep the values safe to embed in the script.
+          if ! [[ "$STAFF_ORIGIN" =~ ^https://[a-z0-9.-]+$ ]]; then
+            echo "::error::STAFF_ORIGIN must be an https origin with no trailing slash"
+            exit 1
+          fi
+          if ! [[ "$STAFF_TOTP_KEY" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::STAFF_TOTP_KEY must be 64 hexadecimal characters"
+            exit 1
+          fi
+
+          ssh \
+            -T \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o ConnectTimeout=10 \
+            -i ~/.ssh/deploy_key \
+            -p "$SSH_PORT" \
+            "$SSH_USER@$SSH_HOST" \
+            "bash -s -- '$DEPLOY_ROOT/.env'" <<REMOTE
+          set -euo pipefail
+          ENV_FILE="\$1"
+          if [ ! -f "\$ENV_FILE" ]; then
+            echo "::error::\$ENV_FILE does not exist"
+            exit 1
+          fi
+          TMP="\$(mktemp "\$ENV_FILE.XXXXXX")"
+          trap 'rm -f "\$TMP"' EXIT
+          grep -v -E '^(export )?STAFF_(ORIGIN|TOTP_KEY)=' \
+            "\$ENV_FILE" > "\$TMP" || true
+          {
+            echo 'STAFF_ORIGIN=$STAFF_ORIGIN'
+            echo 'STAFF_TOTP_KEY=$STAFF_TOTP_KEY'
+          } >> "\$TMP"
+          if cmp -s "\$TMP" "\$ENV_FILE"; then
+            echo "Staff console settings are already current."
+            exit 0
+          fi
+          chmod --reference="\$ENV_FILE" "\$TMP"
+          mv -f "\$TMP" "\$ENV_FILE"
+          trap - EXIT
+          echo "Staff console settings written to \$ENV_FILE."
+          REMOTE
+
+      # ────────────────────────────────────────────────────────
       # Sign in with Apple key: GitHub secrets -> server .env.
       # Used to revoke a user's Apple sign-in when they delete
       # their account (App Store Guideline 5.1.1(v)). The .p8 key

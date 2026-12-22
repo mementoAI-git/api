@@ -12,6 +12,7 @@ vi.mock('../../src/services/storage/s3', () => ({
 }));
 
 import File from '../../src/module/database/model/file';
+import sharp from 'sharp';
 import {uploadFile} from '../../src/services/storage';
 
 describe('stored file contract', () => {
@@ -53,4 +54,60 @@ describe('stored file contract', () => {
       provider: 's3',
     });
   });
+
+  // Phones save portraits sideways with an EXIF tag saying how to turn them.
+  it.each(['jpeg', 'png', 'webp'] as const)(
+    'stores a tagged portrait %s upright, thumbnail included',
+    async format => {
+      // Stored 60x40, red on its left. Orientation 6 turns it clockwise: red on top.
+      const buffer = await sharp({
+        create: {width: 60, height: 40, channels: 3, background: '#00f'},
+      })
+        .composite([
+          {
+            input: {
+              create: {width: 30, height: 40, channels: 3, background: '#f00'},
+            },
+            left: 0,
+            top: 0,
+          },
+        ])
+        .withMetadata({orientation: 6})
+        .toFormat(format)
+        .toBuffer();
+      expect((await sharp(buffer).metadata()).orientation).toBe(6);
+
+      const uploaded = await uploadFile(
+        {
+          fieldname: 'file',
+          originalname: `portrait.${format}`,
+          encoding: '7bit',
+          mimetype: `image/${format}`,
+          size: buffer.length,
+          buffer,
+          stream: null as never,
+          destination: '',
+          filename: '',
+          path: '',
+        },
+        '507f1f77bcf86cd799439011',
+      );
+
+      expect(uploaded).toMatchObject({width: 40, height: 60});
+      const stored = (
+        uploadToS3.mock.calls as unknown as [string, Buffer][]
+      ).map(([, body]) => body);
+      expect(stored).toHaveLength(2);
+      for (const body of stored) {
+        const {data, info} = await sharp(body)
+          .raw()
+          .toBuffer({resolveWithObject: true});
+        expect([info.width, info.height]).toEqual([40, 60]);
+        const top = (5 * info.width + 20) * info.channels;
+        const bottom = (55 * info.width + 20) * info.channels;
+        expect(data[top]).toBeGreaterThan(200);
+        expect(data[bottom]).toBeLessThan(60);
+      }
+    },
+  );
 });

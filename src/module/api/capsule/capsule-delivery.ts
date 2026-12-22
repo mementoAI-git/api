@@ -103,7 +103,13 @@ export async function deliverCapsuleRecipient(
     },
     {new: true},
   );
-  if (!attempt) return existing.status === 'processing' ? null : false;
+  if (!attempt) {
+    // Another worker claimed it after the read above: report what it is
+    // doing now, not the status read before the claim was lost.
+    const current = await CapsuleDelivery.findById(existing._id).lean();
+    if (current && ['sent', 'delivered'].includes(current.status)) return true;
+    return current?.status === 'processing' ? null : false;
+  }
 
   try {
     const capsule = await Capsule.findById(capsuleId).lean();

@@ -1,5 +1,6 @@
 import {FilterQuery} from 'mongoose';
 import Memory, {IMemory} from '../../database/model/memory';
+import File from '../../database/model/file';
 import {cachedUserContext} from '../../../services/user-context-cache';
 
 const MEMORY_CONTEXT_LIMIT = 12;
@@ -16,6 +17,12 @@ export interface MemoryContextEntry {
   updated_at: string;
   /** Stories only: `everyone` stories have a public share link. */
   visibility?: string;
+  /**
+   * How the story was captured. `voice_call` means it is a voice call
+   * recording whose body is a speaker-labelled transcript; `quick` means an
+   * audio quick-capture whose transcript lives on the attached file.
+   */
+  capture_source?: string;
 }
 
 function storyExcerpt(body: string): string {
@@ -75,6 +82,19 @@ export async function getMemorySummaries(
   }
 }
 
+/** How much of a File transcript to include in the upfront context (characters). */
+const TRANSCRIPT_CONTEXT_CHARS = 1500;
+
+/** Attachment IDs from a Memory document's raw attachments array. */
+function attachmentIds(attachments: unknown): string[] {
+  if (!Array.isArray(attachments)) return [];
+  return attachments.map(a =>
+    typeof a === 'object' && a && '_id' in a
+      ? String((a as {_id: unknown})._id)
+      : String(a),
+  );
+}
+
 async function loadMemorySummaries(
   userId: string,
 ): Promise<MemoryContextEntry[]> {
@@ -91,7 +111,7 @@ async function loadMemorySummaries(
       .sort({created_at: -1, _id: -1})
       .limit(MEMORY_CONTEXT_LIMIT + 1)
       .select(
-        'title body summary topics type created_at updated_at visibility',
+        'title body summary topics type created_at updated_at visibility attachments capture_source',
       ),
     Memory.find({
       ...query,
@@ -103,30 +123,82 @@ async function loadMemorySummaries(
       .select('title summary topics type created_at updated_at'),
   ]);
 
+  // For stories without written body text, fetch stored File transcripts so the
+  // AI can read what was recorded (audio quick-captures, uploaded recordings).
+  // Voice call stories already have their transcript in body, so they're skipped here.
+  const audioOnlyStories = stories.filter(s => {
+    const isVoiceCall = s.capture_source === 'voice_call';
+    const hasBodyText = Boolean(storyExcerpt(s.body || ''));
+    const hasAttachments = (s.attachments?.length ?? 0) > 0;
+    return !isVoiceCall && !hasBodyText && hasAttachments;
+  });
+
+  const audioTranscripts = new Map<string, string>();
+  if (audioOnlyStories.length > 0) {
+    const allFileIds = audioOnlyStories.flatMap(s =>
+      attachmentIds(s.attachments),
+    );
+    const files = await File.find({
+      _id: {$in: allFileIds},
+      user: userId,
+      'transcription.full_text': {$exists: true, $ne: ''},
+    })
+      .select('_id transcription')
+      .lean<{_id: unknown; transcription?: {full_text?: string}}[]>();
+
+    const fileMap = new Map(
+      files.map(f => [String(f._id), f.transcription?.full_text?.trim() ?? '']),
+    );
+
+    for (const story of audioOnlyStories) {
+      const text = attachmentIds(story.attachments)
+        .map(id => fileMap.get(id) ?? '')
+        .filter(Boolean)
+        .join('\n\n');
+      if (text) {
+        const truncated =
+          text.length > TRANSCRIPT_CONTEXT_CHARS
+            ? `${text.slice(0, TRANSCRIPT_CONTEXT_CHARS)}…`
+            : text;
+        audioTranscripts.set(String(story._id), truncated);
+      }
+    }
+  }
+
   return [...stories, ...conversations]
     .sort(
       (a, b) =>
         (new Date(b.created_at || 0).getTime() || 0) -
         (new Date(a.created_at || 0).getTime() || 0),
     )
-    .map(memory => ({
-      id: String(memory._id),
-      title:
-        memory.title ||
-        (memory.type === 'story' ? 'Untitled story' : 'Untitled conversation'),
-      // Prefer the current body over a potentially stale story summary.
-      summary:
-        (memory.type === 'story' && storyExcerpt(memory.body || '')) ||
-        (memory.summary || '').slice(0, MEMORY_TEXT_LIMIT) ||
-        '[No text content available; do not infer attachment contents.]',
-      topics: memory.topics || [],
-      type: memory.type,
-      created_at: timestamp(memory.created_at),
-      updated_at: timestamp(memory.updated_at),
-      ...(memory.type === 'story' && {
-        visibility: memory.visibility === 'everyone' ? 'everyone' : 'private',
-      }),
-    }));
+    .map(memory => {
+      const bodyExcerpt =
+        memory.type === 'story' ? storyExcerpt(memory.body || '') : '';
+      const audioTranscript = audioTranscripts.get(String(memory._id)) ?? '';
+      return {
+        id: String(memory._id),
+        title:
+          memory.title ||
+          (memory.type === 'story'
+            ? 'Untitled story'
+            : 'Untitled conversation'),
+        // Prefer the current body over a potentially stale story summary.
+        // For audio-only stories without body text, fall back to the File transcript.
+        summary:
+          bodyExcerpt ||
+          audioTranscript ||
+          (memory.summary || '').slice(0, MEMORY_TEXT_LIMIT) ||
+          '[No text content available; do not infer attachment contents.]',
+        topics: memory.topics || [],
+        type: memory.type,
+        created_at: timestamp(memory.created_at),
+        updated_at: timestamp(memory.updated_at),
+        ...(memory.type === 'story' && {
+          visibility: memory.visibility === 'everyone' ? 'everyone' : 'private',
+          capture_source: memory.capture_source,
+        }),
+      };
+    });
 }
 
 /** In-app link to a story or conversation, as chat writes it. */
@@ -166,13 +238,22 @@ export function buildMemoriesContext(
     ? `LATEST SAVED STORY: "${latestStory.title}" (created: ${latestStory.created_at || 'unknown'}).`
     : 'No saved story is available in this context.';
   const entries = memories
-    .map(
-      (memory, i) =>
-        `${i + 1}. ${memory.type === 'story' ? 'Story' : 'Conversation'} "${memory.title}" ` +
+    .map((memory, i) => {
+      const kind =
+        memory.capture_source === 'voice_call'
+          ? 'Voice call recording'
+          : memory.capture_source === 'quick'
+            ? 'Audio recording'
+            : memory.type === 'story'
+              ? 'Story'
+              : 'Conversation';
+      return (
+        `${i + 1}. ${kind} "${memory.title}" ` +
         `(created: ${memory.created_at || 'unknown'}; updated: ${memory.updated_at || 'unknown'}): ` +
         `${memory.summary}${memory.topics.length ? ` (Topics: ${memory.topics.join(', ')})` : ''}` +
-        (links ? linkNote(memory, links.origin) : ''),
-    )
+        (links ? linkNote(memory, links.origin) : '')
+      );
+    })
     .join('\n');
 
   return `

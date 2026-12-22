@@ -17,6 +17,7 @@ import {
   computeEnrichmentScore,
 } from '../../../../services/enrichment';
 import {searchMemoriesForChat, stripHtml} from '../voice/memory-search';
+import {readStoredAudioTranscript} from '../../../../services/memory-audio-transcripts';
 import type {ChatToolName} from './declarations';
 
 /**
@@ -60,6 +61,8 @@ type StoryRow = {
   visibility?: string;
   groups?: unknown[];
   beneficiaries?: unknown[];
+  attachments?: unknown[];
+  capture_source?: string;
 };
 
 /** The story they mean: their latest, or the best match for their words. */
@@ -67,7 +70,8 @@ async function storyFor(
   userId: string,
   args: Record<string, unknown>,
 ): Promise<StoryRow | null> {
-  const fields = 'title body created_at visibility groups beneficiaries';
+  const fields =
+    'title body created_at visibility groups beneficiaries attachments capture_source';
   const scope = {
     user: userId,
     type: 'story',
@@ -144,12 +148,32 @@ const readStory: Handler = async (args, context) => {
   if (!story) return NO_STORY;
   const targets = new Map<string, ChatLinkTarget>();
   const body = plainText(String(story.body || ''));
+
+  // For stories with no written body, try to load the stored audio transcript
+  // from the attached File (audio quick-captures, uploaded recordings).
+  // Voice call stories already have their transcript in body, so we skip them.
+  const isVoiceCall = story.capture_source === 'voice_call';
+  const audioTranscript =
+    !body && !isVoiceCall && story.attachments?.length
+      ? await readStoredAudioTranscript(context.userId, story.attachments, {
+          maxChars: MAX_STORY_CHARS,
+        })
+      : '';
+
+  const kindLabel = isVoiceCall
+    ? 'Voice call recording'
+    : story.capture_source === 'quick'
+      ? 'Audio recording'
+      : 'Story';
+
   return {
     text: [
-      `Story "${story.title || 'Untitled'}" (saved ${day(story.created_at)})${storyLinks(story, context, targets)}`,
+      `${kindLabel} "${story.title || 'Untitled'}" (saved ${day(story.created_at)})${storyLinks(story, context, targets)}`,
       body
         ? `Full text, in their words:\n"""${body.slice(0, MAX_STORY_CHARS)}${body.length > MAX_STORY_CHARS ? '…' : ''}"""`
-        : 'It has no text (it may be only photos or audio). Do not guess what it shows.',
+        : audioTranscript
+          ? `Transcript of their recording:\n"""${audioTranscript}"""`
+          : 'It has no text (it may be only photos or audio). Do not guess what it shows.',
     ].join('\n'),
     targets,
   };

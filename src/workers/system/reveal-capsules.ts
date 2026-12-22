@@ -23,7 +23,8 @@ export async function finalizeCapsuleDelivery(
     await session.withTransaction(async () => {
       const previous = await Capsule.findOneAndUpdate(
         {_id: capsuleId, status: {$in: ['scheduled', 'failed']}},
-        {$set: {status}},
+        // A failed delivery hands the capsule back so its sender can fix it.
+        {$set: {status, delivery_started_at: null}},
         {session},
       );
       if (!previous) return;
@@ -91,6 +92,18 @@ export async function revealCapsules(job: {
       {capsuleId, status: capsule.status},
       'Capsule already processed',
     );
+    return;
+  }
+
+  // Claim the capsule before anything is sent. The sender's edits are
+  // refused while the claim stands (and wait on it: both write this
+  // document), so a capsule cannot be cancelled while it reaches recipients.
+  const claimed = await Capsule.findOneAndUpdate(
+    {_id: capsuleId, status: {$in: ['scheduled', 'failed']}},
+    {$set: {delivery_started_at: new Date()}},
+  );
+  if (!claimed) {
+    logger.debug({capsuleId}, 'Capsule changed before delivery started');
     return;
   }
 

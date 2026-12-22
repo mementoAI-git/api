@@ -102,10 +102,13 @@ export async function uploadFile(
   // Perform server-side image compression and conversion (e.g. HEIC -> JPEG) if it's an image
   if (mimetype.startsWith('image/') && mimetype !== 'image/svg+xml') {
     try {
+      // Re-encoding drops the EXIF tag that says which way up a phone photo goes,
+      // so turn the pixels themselves first.
+      const upright = sharp(file.buffer).rotate();
       if (mimetype === 'image/heic' || mimetype === 'image/heif') {
         // HEIC/HEIF is not natively supported in most web browsers.
         // Convert to progressive JPEG for compatibility and efficient storage.
-        buffer = await sharp(file.buffer)
+        buffer = await upright
           .jpeg({quality: 80, progressive: true})
           .toBuffer();
         mimetype = 'image/jpeg';
@@ -119,17 +122,17 @@ export async function uploadFile(
         }
       } else if (mimetype === 'image/png') {
         // Compress PNGs safely using quality and compression options
-        buffer = await sharp(file.buffer)
+        buffer = await upright
           .png({quality: 80, compressionLevel: 8})
           .toBuffer();
       } else if (mimetype === 'image/jpeg' || mimetype === 'image/jpg') {
         // Compress JPEGs using high quality and progressive loading
-        buffer = await sharp(file.buffer)
+        buffer = await upright
           .jpeg({quality: 80, progressive: true})
           .toBuffer();
       } else if (mimetype === 'image/webp') {
         // Compress WebP
-        buffer = await sharp(file.buffer).webp({quality: 80}).toBuffer();
+        buffer = await upright.webp({quality: 80}).toBuffer();
       }
     } catch (err) {
       logger.warn(

@@ -12,13 +12,13 @@ import {
 import {
   clearTestDatabase,
   closeTestDatabase,
-  connectTestDatabase,
+  connectTestReplicaSet,
 } from '../helpers/database';
 import {createUserFixture} from '../helpers/factories';
 import {createBeneficiarySchema} from '../../src/module/api/beneficiary/dto';
 
 describe('connection mode in the existing invitation flow', () => {
-  beforeAll(connectTestDatabase);
+  beforeAll(connectTestReplicaSet);
   afterEach(async () => {
     vi.restoreAllMocks();
     await clearTestDatabase();

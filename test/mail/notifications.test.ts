@@ -1,5 +1,6 @@
 import {readdirSync} from 'fs';
 import * as path from 'path';
+import speakeasy from 'speakeasy';
 import {afterAll, afterEach, beforeAll, describe, expect, it, vi} from 'vitest';
 import mail, {formatDuration} from '../../src/module/mail';
 import {
@@ -213,14 +214,16 @@ describe('notification emails', () => {
   it('alerts when two-step verification is turned off, but only if it was on', async () => {
     const alert = vi.spyOn(mail, 'sendSecurityAlert').mockResolvedValue();
     const off = await createUserFixture();
-    await disable2FA(off.id);
+    await expect(disable2FA(off.id, {code: '123456'})).rejects.toThrow();
     await flush();
     expect(alert).not.toHaveBeenCalled();
 
+    const secret = speakeasy.generateSecret().base32;
     const on = await createUserFixture({
-      two_factor: {enabled: true, secret: 'SECRET'},
+      two_factor: {enabled: true, secret},
     } as never);
-    await disable2FA(on.id);
+    const code = speakeasy.totp({secret, encoding: 'base32'});
+    await disable2FA(on.id, {code});
     await flush();
     expect(alert).toHaveBeenCalledWith(
       expect.objectContaining({email: on.email, event: 'two_factor_disabled'}),
@@ -252,10 +255,12 @@ describe('notification emails', () => {
 
   it('does not let a failed alert break the action', async () => {
     vi.spyOn(mail, 'sendSecurityAlert').mockRejectedValue(new Error('smtp'));
+    const secret = speakeasy.generateSecret().base32;
     const user = await createUserFixture({
-      two_factor: {enabled: true, secret: 'SECRET'},
+      two_factor: {enabled: true, secret},
     } as never);
-    await expect(disable2FA(user.id)).resolves.toMatchObject({
+    const code = speakeasy.totp({secret, encoding: 'base32'});
+    await expect(disable2FA(user.id, {code})).resolves.toMatchObject({
       message: '2FA disabled successfully',
     });
     await flush();

@@ -2,11 +2,17 @@ import {BadRequestException} from '../../../utils/service-error';
 
 export type TranscriptionInput =
   | {kind: 'stored'; fileId: string}
-  | {kind: 'recording'; file: Express.Multer.File; mimeType: string};
+  | {
+      kind: 'recording';
+      file: Express.Multer.File;
+      mimeType: string;
+      /** Dictation into a text box: tidy it into what the speaker means to type. */
+      cleanup?: boolean;
+    };
 
 /** Dictation audio is held in request memory only; it is never persisted as a file. */
 export function getTranscriptionInput(
-  body: {file_id?: unknown} = {},
+  body: {file_id?: unknown; cleanup?: unknown} = {},
   file?: Express.Multer.File,
 ): TranscriptionInput {
   if (file) {
@@ -39,7 +45,9 @@ export function getTranscriptionInput(
         'The recording must be no larger than 15 MB.',
       );
     }
-    return {kind: 'recording', file, mimeType};
+    // Multipart fields arrive as strings.
+    const cleanup = body.cleanup === true || body.cleanup === 'true';
+    return {kind: 'recording', file, mimeType, ...(cleanup ? {cleanup} : {})};
   }
   if (!body.file_id) {
     throw new BadRequestException('A recording or file_id is required.');

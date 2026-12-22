@@ -9,6 +9,7 @@ import {ActionNotAllowed, ServiceError} from '../../../utils/service-error';
 import {ChatMessage} from '../../../services/ai/types';
 import {assertConnection} from './connection';
 import {space} from './service';
+import {mementoReacts} from './reactions';
 import {generateConnectionReply} from './talk-generator';
 
 export const SHARED_ONLY_CONVERSATION_GUIDANCE =
@@ -95,6 +96,7 @@ async function currentTurns(
       created_at: turn.created_at.toISOString(),
       is_voice: turn.is_voice,
       available: current,
+      reactions: turn.reactions ?? {},
       attachments: serializeAttachmentList(
         attachedFiles.filter(file =>
           (turn.attachments || []).includes(file.id),
@@ -335,6 +337,8 @@ export async function send(
         },
       })),
     );
+    // In the background: a reaction never delays or fails the reply.
+    void mementoReacts(id, turns[0]._id, payload.text, reply.text);
     return {
       id: turns[1]._id,
       role: 'ai' as const,
@@ -343,6 +347,7 @@ export async function send(
       created_at: created_at.toISOString(),
       is_voice: Boolean(payload.is_voice),
       available: true,
+      reactions: {},
       citations: sourceIds.map(sourceId => ({
         source_id: sourceId,
         title: allowed.get(sourceId)!.title,

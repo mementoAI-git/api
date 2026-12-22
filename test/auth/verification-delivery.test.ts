@@ -9,6 +9,7 @@ import {
 import {createUserFixture} from '../helpers/factories';
 import mail, {transport} from '../../src/module/mail';
 import otp from '../../src/services/otp';
+import redis from '../../src/services/redis';
 import {hashPassword} from '../../src/utils/helpers';
 
 describe('web email verification delivery', () => {
@@ -19,6 +20,8 @@ describe('web email verification delivery', () => {
   });
   afterAll(closeTestDatabase);
   it('sends a code when an unverified web user signs in', async () => {
+    vi.spyOn(redis, 'get').mockResolvedValue(null as never);
+    vi.spyOn(redis, 'set').mockResolvedValue('OK' as never);
     const password = 'Password1!';
     const user = await createUserFixture({
       verified: false,
@@ -110,6 +113,8 @@ describe('web email verification delivery', () => {
   });
 
   it('keeps a new account recoverable through sign-in after its first email fails', async () => {
+    vi.spyOn(redis, 'get').mockResolvedValue(null as never);
+    vi.spyOn(redis, 'set').mockResolvedValue('OK' as never);
     vi.spyOn(otp, 'create').mockResolvedValue('012345');
     vi.spyOn(mail, 'send').mockResolvedValueOnce(false).mockResolvedValue(true);
     const payload = {

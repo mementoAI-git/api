@@ -11,8 +11,10 @@ import {
   POLAR_PRODUCT_PRO_MONTHLY,
   POLAR_WEBHOOK_SECRET,
 } from '../../../../utils/config';
+import logger from '../../../../utils/logger';
 import {
   BadRequestException,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '../../../../utils/service-error';
 
@@ -47,8 +49,10 @@ const POLAR_PRODUCTS: Record<
 
 function requirePolarAccessToken() {
   if (!POLAR_ACCESS_TOKEN) {
-    throw new BadRequestException(
-      'Polar access token is not configured (POLAR_ACCESS_TOKEN)',
+    // Members see a plain message; the cause is for the logs only.
+    logger.error('Polar access token is not configured (POLAR_ACCESS_TOKEN)');
+    throw new ServiceUnavailableException(
+      'Payments are unavailable right now. Please try again later.',
     );
   }
 }

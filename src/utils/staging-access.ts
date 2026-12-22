@@ -27,7 +27,7 @@ function stagingAllowedEmails(env: StagingEnv): Set<string> | null {
 
 export function isStagingAccountAllowed(
   email: string | null | undefined,
-  env: StagingEnv = process.env,
+  env: StagingEnv = process.env as StagingEnv,
 ): boolean {
   const allowed = stagingAllowedEmails(env);
   if (!allowed) return true;

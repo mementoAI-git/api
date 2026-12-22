@@ -347,53 +347,71 @@ export async function releaseStorageReservation(
   }
 }
 
+/**
+ * Recomputes a user's counters from the files and held reservations.
+ *
+ * Counts every reservation still `reserved`, including ones past
+ * `expires_at`: the counter keeps those bytes until the expiry job releases
+ * them (and a slow upload may still commit them), so dropping them here would
+ * free quota early and later drive `storage_reserved_bytes` negative.
+ *
+ * Reads and the write share one snapshot transaction. Every reserve, commit
+ * and release also writes the Usage document, so a concurrent ledger write
+ * makes one side retry instead of being overwritten with stale totals.
+ */
 export async function reconcileStorageUsage(userId: string): Promise<boolean> {
-  const [aggregate, reserved, limit, current] = await Promise.all([
-    File.aggregate<{total: number}>([
-      {
-        $match: {
-          user: userId,
-          deleted: {$ne: true},
-          provider: {$ne: EXCLUDED_STORAGE_PROVIDER},
-        },
+  const limit = await resolveUserStorageLimit(userId);
+  const session = await mongoose.startSession();
+  let drifted = false;
+  try {
+    await session.withTransaction(
+      async () => {
+        const aggregate = await File.aggregate<{total: number}>([
+          {
+            $match: {
+              user: userId,
+              deleted: {$ne: true},
+              provider: {$ne: EXCLUDED_STORAGE_PROVIDER},
+            },
+          },
+          {$group: {_id: null, total: {$sum: '$size'}}},
+        ]).session(session);
+        const reserved = await StorageReservation.aggregate<{total: number}>([
+          {$match: {user_id: userId, status: 'reserved'}},
+          {$group: {_id: null, total: {$sum: '$requested_bytes'}}},
+        ]).session(session);
+        const current = await Usage.findOne({user_id: userId})
+          .select(
+            'storage_used_bytes storage_reserved_bytes storage_limit_bytes',
+          )
+          .session(session)
+          .lean();
+        const usedBytes = aggregate[0]?.total || 0;
+        const reservedBytes = reserved[0]?.total || 0;
+        drifted =
+          !current ||
+          current.storage_used_bytes !== usedBytes ||
+          current.storage_reserved_bytes !== reservedBytes ||
+          current.storage_limit_bytes !== limit;
+        await Usage.updateOne(
+          {user_id: userId},
+          {
+            $set: {
+              storage_used_bytes: usedBytes,
+              storage_reserved_bytes: reservedBytes,
+              storage_limit_bytes: limit,
+              last_updated: new Date(),
+            },
+            $setOnInsert: {user_id: userId},
+          },
+          {upsert: true, session},
+        );
       },
-      {$group: {_id: null, total: {$sum: '$size'}}},
-    ]),
-    StorageReservation.aggregate<{total: number}>([
-      {
-        $match: {
-          user_id: userId,
-          status: 'reserved',
-          expires_at: {$gt: new Date()},
-        },
-      },
-      {$group: {_id: null, total: {$sum: '$requested_bytes'}}},
-    ]),
-    resolveUserStorageLimit(userId),
-    Usage.findOne({user_id: userId})
-      .select('storage_used_bytes storage_reserved_bytes storage_limit_bytes')
-      .lean(),
-  ]);
-  const usedBytes = aggregate[0]?.total || 0;
-  const reservedBytes = reserved[0]?.total || 0;
-  const drifted =
-    !current ||
-    current.storage_used_bytes !== usedBytes ||
-    current.storage_reserved_bytes !== reservedBytes ||
-    current.storage_limit_bytes !== limit;
-  await Usage.findOneAndUpdate(
-    {user_id: userId},
-    {
-      $set: {
-        storage_used_bytes: usedBytes,
-        storage_reserved_bytes: reservedBytes,
-        storage_limit_bytes: limit,
-        last_updated: new Date(),
-      },
-      $setOnInsert: {user_id: userId},
-    },
-    {upsert: true},
-  );
+      {readConcern: {level: 'snapshot'}, writeConcern: {w: 'majority'}},
+    );
+  } finally {
+    await session.endSession();
+  }
   return drifted;
 }
 

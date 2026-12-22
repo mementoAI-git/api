@@ -10613,7 +10613,29 @@
     },
     "/users/2fa/disable": {
       "delete": {
-        "description": "Disable two-factor authentication for the user",
+        "description": "Disable two-factor authentication. Requires either the current authenticator code or the account password as proof of identity.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "code": {
+                    "description": "6-digit TOTP code from the authenticator app",
+                    "example": "123456",
+                    "type": "string"
+                  },
+                  "password": {
+                    "description": "Account password (not available for OAuth-only accounts)",
+                    "example": "MyP@ssw0rd",
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
         "responses": {
           "200": {
             "content": {
@@ -10621,12 +10643,8 @@
                 "schema": {
                   "properties": {
                     "data": {
-                      "properties": {
-                        "enabled": {
-                          "example": false,
-                          "type": "boolean"
-                        }
-                      },
+                      "example": null,
+                      "nullable": true,
                       "type": "object"
                     },
                     "message": {
@@ -10643,6 +10661,16 @@
               }
             },
             "description": "2FA disabled successfully"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            },
+            "description": "Missing or invalid proof (wrong code, wrong password, or no password set)"
           },
           "401": {
             "content": {

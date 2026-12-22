@@ -2,6 +2,48 @@
 # yarn lockfile v1
 
 
+"@anomaly/tear-cli-darwin-arm64@0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear-cli-darwin-arm64/-/tear-cli-darwin-arm64-0.3.1.tgz#74e5031dbfe8382c6b065c966fb6ee630ee62c9b"
+  integrity sha512-c4POHTqXfoz0uVhh4rqWjXiVQ4hNaWAR7gq/uGR/KCDCAt+vgDMcasJzzL9Gi7Fr50lFCAndNq2qPyoRux1TTA==
+
+"@anomaly/tear-cli-darwin-x64@0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear-cli-darwin-x64/-/tear-cli-darwin-x64-0.3.1.tgz#8da4b7e5fbe60140391fd5f341d034622ba799b5"
+  integrity sha512-UfnIW4Jl4NjVTa9ZRMe+vePyW2xObzuzXmIuV2KkMd8+2xoCYNXomIa03VXFkxo/r3oABjzflv82tFyUGL70VA==
+
+"@anomaly/tear-cli-linux-arm64@0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear-cli-linux-arm64/-/tear-cli-linux-arm64-0.3.1.tgz#deddecf1bf04d60790e5787fa0db89b0d5c8829f"
+  integrity sha512-Icrp4CN5Uo467Su+iG470qGhiHQJbzTFYV/OqPeXwYLbFFhNcm7U9RQc+Z5hDrAmnaogDAQJsSAu2DBNpAxaoA==
+
+"@anomaly/tear-cli-linux-x64@0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear-cli-linux-x64/-/tear-cli-linux-x64-0.3.1.tgz#d6355a42a817d0233e3906254f3168dd0a36ea2f"
+  integrity sha512-P2Q6m4ExjmyHAJg5l1baQ3yYgYdfPGym9N4KGvQfYrzwVF8OrYCHa9Rw/mopcmMAq79g5FKH6LOnbx4Skq31Fw==
+
+"@anomaly/tear-cli-win32-arm64@0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear-cli-win32-arm64/-/tear-cli-win32-arm64-0.3.1.tgz#8294c575eaf26253d1658e1240967196616ac27b"
+  integrity sha512-PpEaPJyjqwEfqYqfIwJTY0Vo33Uzw6g2FV6iuMz9Y0KHMnfnKs8iy4fH80aUMoL+Otr1wrX/Uw+zNvvw8nIuuA==
+
+"@anomaly/tear-cli-win32-x64@0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear-cli-win32-x64/-/tear-cli-win32-x64-0.3.1.tgz#8389b1fa38ea43d70b60893d68e3997fdfb9931b"
+  integrity sha512-ADweZJMb5LAh870331xhFwgupLQmW63BqnzgFEpnYCfKxkIfXxfvuOE9U2SkSYJcKSJNIrRMte2CTHsJVnghqQ==
+
+"@anomaly/tear@^0.3.1":
+  version "0.3.1"
+  resolved "https://registry.yarnpkg.com/@anomaly/tear/-/tear-0.3.1.tgz#81961d1fb4745d18a7b585c7c8bfa83144a728e9"
+  integrity sha512-6js2miEDbKt+cd5QjAwKfN1Ume/9AS1daFE5J4DgOX6QBqRVf5TlfLBvwNAkoJP1qrwsjF2pCiomeKPdV7t5pA==
+  optionalDependencies:
+    "@anomaly/tear-cli-darwin-arm64" "0.3.1"
+    "@anomaly/tear-cli-darwin-x64" "0.3.1"
+    "@anomaly/tear-cli-linux-arm64" "0.3.1"
+    "@anomaly/tear-cli-linux-x64" "0.3.1"
+    "@anomaly/tear-cli-win32-arm64" "0.3.1"
+    "@anomaly/tear-cli-win32-x64" "0.3.1"
+
 "@apidevtools/json-schema-ref-parser@14.0.1":
   version "14.0.1"
   resolved "https://registry.npmjs.org/@apidevtools/json-schema-ref-parser/-/json-schema-ref-parser-14.0.1.tgz"

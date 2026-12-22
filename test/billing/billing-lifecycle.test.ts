@@ -43,6 +43,7 @@ import {
   processPolarWebhook,
   resumeSubscription,
 } from '../../src/module/api/billing/service';
+import {applyStoreSubscriptionSnapshot} from '../../src/module/api/billing/store-entitlement-service';
 import BillingWebhookEvent from '../../src/module/database/model/billing-webhook-event';
 import Subscription from '../../src/module/database/model/subscription';
 import {resolveEffectiveTier} from '../../src/module/api/billing/access';
@@ -445,5 +446,211 @@ describe('one trial per member', () => {
       },
     );
     expect(await startCheckout(user.id)).toMatchObject({allowTrial: false});
+  });
+});
+
+// Found by the tear model in test/tear/polar-webhooks.tear.ts.
+describe('more than one Polar subscription', () => {
+  beforeAll(connectTestReplicaSet);
+  afterEach(async () => {
+    vi.clearAllMocks();
+    await clearTestDatabase();
+  });
+  afterAll(closeTestDatabase);
+
+  const day = 86_400_000;
+  const event = (
+    userId: string,
+    type: string,
+    subscription: string,
+    fields: Record<string, unknown>,
+  ) => ({
+    type,
+    data: {
+      id: subscription,
+      customer_id: 'polar-customer',
+      product_id: 'polar-product',
+      metadata: {user_id: userId, tier: 'pro', interval: 'monthly'},
+      ...fields,
+    },
+  });
+
+  it('keeps a new plan when the previous one is revoked after it', async () => {
+    const user = await createUserFixture();
+    const ended = new Date(Date.now() - day).toISOString();
+    // The first plan was cancelled and its period has ended.
+    await processPolarWebhook(
+      event(user.id, 'subscription.canceled', 'sub-old', {
+        status: 'active',
+        cancel_at_period_end: true,
+        current_period_end: ended,
+        modified_at: new Date(Date.now() - 2 * day).toISOString(),
+      }),
+      'evt-old-canceled',
+    );
+    // The member subscribes again before Polar revokes the old plan.
+    await processPolarWebhook(
+      event(user.id, 'subscription.created', 'sub-new', {
+        status: 'active',
+        current_period_end: new Date(Date.now() + 30 * day).toISOString(),
+        modified_at: new Date(Date.now() - 60_000).toISOString(),
+      }),
+      'evt-new-created',
+    );
+    // Polar's revoke of the old plan arrives last, with the newest time.
+    await processPolarWebhook(
+      event(user.id, 'subscription.revoked', 'sub-old', {
+        status: 'canceled',
+        cancel_at_period_end: true,
+        current_period_end: ended,
+        ended_at: new Date().toISOString(),
+        modified_at: new Date().toISOString(),
+      }),
+      'evt-old-revoked',
+    );
+
+    const saved = await Subscription.findOne({user_id: user.id}).lean();
+    expect(resolveEffectiveTier(saved)).toBe('pro');
+    expect(saved?.provider_subscription_id).toBe('sub-new');
+  });
+
+  it("still applies a plan's own events in order", async () => {
+    const user = await createUserFixture();
+    const future = new Date(Date.now() + 30 * day).toISOString();
+    await processPolarWebhook(
+      event(user.id, 'subscription.revoked', 'sub-one', {
+        status: 'canceled',
+        ended_at: new Date().toISOString(),
+        current_period_end: future,
+        modified_at: new Date().toISOString(),
+      }),
+      'evt-revoked',
+    );
+    // An older "active" for the same plan, delivered late, is ignored.
+    await processPolarWebhook(
+      event(user.id, 'subscription.active', 'sub-one', {
+        status: 'active',
+        current_period_end: future,
+        modified_at: new Date(Date.now() - day).toISOString(),
+      }),
+      'evt-active-late',
+    );
+
+    const saved = await Subscription.findOne({user_id: user.id}).lean();
+    expect(resolveEffectiveTier(saved)).toBe('free');
+  });
+});
+
+// Found by the tear model in test/tear/store-vs-polar.tear.ts.
+describe('paying through Polar and an app store', () => {
+  beforeAll(connectTestReplicaSet);
+  afterEach(async () => {
+    vi.clearAllMocks();
+    await clearTestDatabase();
+  });
+  afterAll(closeTestDatabase);
+
+  const day = 86_400_000;
+  const appleSnapshot = (
+    userId: string,
+    expiresAt: Date,
+    fields: Partial<
+      Parameters<typeof applyStoreSubscriptionSnapshot>[0]['snapshot']
+    > = {},
+  ) => ({
+    provider: 'apple' as const,
+    environment: 'Production' as const,
+    transactionId: `${userId}-tx`,
+    chainAliases: [`${userId}-original`],
+    productId: 'io.mymemento.app.pro.monthly',
+    billingInterval: 'monthly' as const,
+    purchaseDate: new Date(expiresAt.getTime() - 30 * day),
+    expiresAt,
+    entitlementStatus: 'active' as const,
+    entitlementActive: true,
+    autoRenewEnabled: true,
+    providerModifiedAt: new Date(),
+    ...fields,
+  });
+  const polarEvent = (
+    userId: string,
+    type: string,
+    fields: Record<string, unknown>,
+  ) => ({
+    type,
+    data: {
+      id: 'sub-web',
+      customer_id: 'polar-customer',
+      product_id: 'polar-product',
+      metadata: {user_id: userId, tier: 'pro', interval: 'monthly'},
+      ...fields,
+    },
+  });
+
+  it('keeps Pro from the App Store when the Polar plan ends', async () => {
+    const user = await createUserFixture();
+    await processPolarWebhook(
+      polarEvent(user.id, 'subscription.active', {
+        status: 'active',
+        current_period_end: new Date(Date.now() + 30 * day).toISOString(),
+        modified_at: new Date(Date.now() - 2 * day).toISOString(),
+      }),
+      'evt-web-active',
+    );
+    // Bought again in the app while the web plan was still paid for.
+    await applyStoreSubscriptionSnapshot({
+      snapshot: appleSnapshot(user.id, new Date(Date.now() + 30 * day)),
+      userId: user.id,
+    });
+    await processPolarWebhook(
+      polarEvent(user.id, 'subscription.revoked', {
+        status: 'canceled',
+        cancel_at_period_end: true,
+        current_period_end: new Date(Date.now() - day).toISOString(),
+        ended_at: new Date().toISOString(),
+        modified_at: new Date().toISOString(),
+      }),
+      'evt-web-revoked',
+    );
+
+    const saved = await Subscription.findOne({user_id: user.id}).lean();
+    expect(resolveEffectiveTier(saved)).toBe('pro');
+    expect(saved?.payment_provider).toBe('apple');
+    // Still blocks a second web checkout: the member pays the App Store.
+    polar.createPolarCheckoutSession.mockResolvedValue({
+      checkoutUrl: 'https://polar.test/checkout',
+    });
+    await expect(
+      createCheckoutSession(user.id, {
+        success_url: 'https://web.test/success',
+        cancel_url: 'https://web.test/cancel',
+      }),
+    ).rejects.toThrow('Manage plan');
+  });
+
+  it('an abandoned web checkout does not revive a lapsed App Store plan', async () => {
+    const user = await createUserFixture();
+    // The App Store plan ran out with no notice reaching the app.
+    await applyStoreSubscriptionSnapshot({
+      snapshot: appleSnapshot(user.id, new Date(Date.now() - 4 * day)),
+      userId: user.id,
+    });
+    expect(
+      resolveEffectiveTier(
+        await Subscription.findOne({user_id: user.id}).lean(),
+      ),
+    ).toBe('free');
+
+    polar.createPolarCheckoutSession.mockResolvedValue({
+      checkoutUrl: 'https://polar.test/checkout',
+    });
+    await createCheckoutSession(user.id, {
+      success_url: 'https://web.test/success',
+      cancel_url: 'https://web.test/cancel',
+    });
+
+    const saved = await Subscription.findOne({user_id: user.id}).lean();
+    expect(resolveEffectiveTier(saved)).toBe('free');
+    expect(saved?.payment_provider).toBe('apple');
   });
 });

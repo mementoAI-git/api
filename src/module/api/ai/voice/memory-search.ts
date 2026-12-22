@@ -1,6 +1,7 @@
 import dayjs from 'dayjs';
 import Memory from '../../../database/model/memory';
 import Message from '../../../database/model/message';
+import File from '../../../database/model/file';
 import Beneficiary from '../../../database/model/beneficiary';
 import {
   getLongTermContext,
@@ -236,6 +237,8 @@ type Candidate = {
   topics?: string[];
   created_at?: Date | string;
   updated_at?: Date | string;
+  attachments?: unknown[];
+  capture_source?: string;
 };
 
 /** Distinct query words matched, weighted: title > topics = own words > summary. */
@@ -275,6 +278,26 @@ function linkFor(
   return ` [link: ${type === 'story' ? '/stories/' : '/chat/'}${id}]`;
 }
 
+/** Words that identify a query about voice calls or audio recordings. */
+const VOICE_QUERY_WORDS = new Set([
+  'voice',
+  'call',
+  'calls',
+  'calling',
+  'recording',
+  'recordings',
+  'recorded',
+]);
+
+function attachmentIds(attachments: unknown): string[] {
+  if (!Array.isArray(attachments)) return [];
+  return attachments.map(a =>
+    typeof a === 'object' && a !== null && '_id' in a
+      ? String((a as {_id: unknown})._id)
+      : String(a),
+  );
+}
+
 async function searchStoredMemories(
   userId: string,
   queryWordsList: string[],
@@ -283,6 +306,11 @@ async function searchStoredMemories(
   const words = queryWordsList.map(stem);
   if (!words.length) return [];
   const pattern = new RegExp(words.map(escapeRegex).join('|'), 'i');
+
+  // When the query mentions voice calls or recordings, also include voice call
+  // stories that may not contain the meta-word "call" in their body/title.
+  const isVoiceQuery = words.some(word => VOICE_QUERY_WORDS.has(word));
+
   const rows: Candidate[] = await Memory.find({
     user: userId,
     status: {$nin: ['draft', 'deleted']},
@@ -291,11 +319,16 @@ async function searchStoredMemories(
       {summary: pattern},
       {topics: pattern},
       {body: pattern},
+      ...(isVoiceQuery
+        ? [{capture_source: {$in: ['voice_call', 'quick']}}]
+        : []),
     ],
   })
     .sort({updated_at: -1})
     .limit(MAX_CANDIDATES)
-    .select('title summary body topics created_at updated_at type visibility')
+    .select(
+      'title summary body topics created_at updated_at type visibility capture_source attachments',
+    )
     .lean();
 
   return rows
@@ -313,14 +346,102 @@ async function searchStoredMemories(
       const link = row._id
         ? linkFor(String(row._id), type, options, row.visibility === 'everyone')
         : '';
+      const captureLabel =
+        row.capture_source === 'voice_call'
+          ? ' [voice call recording]'
+          : row.capture_source === 'quick' && (row.attachments?.length ?? 0) > 0
+            ? ' [audio recording]'
+            : '';
       return [
-        `- ${row.title || 'Untitled'}${saved}${link}`,
+        `- ${row.title || 'Untitled'}${captureLabel}${saved}${link}`,
         quote ? `  In their words: "${quote}"` : '',
         summary ? `  Summary: ${summary}` : '',
       ]
         .filter(Boolean)
         .join('\n');
     });
+}
+
+/**
+ * Searches File transcripts for audio-only stories (quick captures, uploaded
+ * recordings) whose content was not indexed into the story body. Returns
+ * results in the same format as searchStoredMemories.
+ */
+const MAX_TRANSCRIPT_FILE_MATCHES = 50;
+
+async function searchFileTranscripts(
+  userId: string,
+  queryWordsList: string[],
+  options: LinkOptions = {},
+): Promise<string[]> {
+  const words = queryWordsList.map(stem);
+  if (!words.length) return [];
+  const pattern = new RegExp(words.map(escapeRegex).join('|'), 'i');
+
+  // Find audio files belonging to this user whose transcript matches.
+  const matchingFiles = await File.find({
+    user: userId,
+    type: /^audio\//i,
+    'transcription.full_text': pattern,
+    deleted: {$ne: true},
+  })
+    .sort({_id: -1})
+    // Newest first, capped: a long history of recordings must not load every transcript.
+    .limit(MAX_TRANSCRIPT_FILE_MATCHES)
+    .select('_id transcription')
+    .lean<{_id: unknown; transcription?: {full_text?: string}}[]>();
+
+  if (!matchingFiles.length) return [];
+
+  const fileIds = matchingFiles.map(f => String(f._id));
+  const fileTranscripts = new Map(
+    matchingFiles.map(f => [
+      String(f._id),
+      f.transcription?.full_text?.trim() ?? '',
+    ]),
+  );
+
+  // Find stories that have these files as attachments and have no written body
+  // (voice calls already appear via searchStoredMemories body search).
+  const rows = await Memory.find({
+    user: userId,
+    type: 'story',
+    status: {$nin: ['draft', 'deleted']},
+    capture_source: {$ne: 'voice_call'},
+    attachments: {$in: fileIds},
+  })
+    .sort({updated_at: -1})
+    .limit(MAX_STORED_MATCHES)
+    .select(
+      'title summary created_at type visibility capture_source attachments',
+    )
+    .lean();
+
+  return rows.map(row => {
+    const ids = attachmentIds(row.attachments as unknown[]);
+    const transcript = ids
+      .map(id => fileTranscripts.get(id) ?? '')
+      .filter(Boolean)
+      .join(' ');
+    const excerpt = excerptAround(transcript, words);
+    const saved = row.created_at
+      ? ` (saved ${dayjs(row.created_at).format('MMMM YYYY')})`
+      : '';
+    const link = row._id
+      ? linkFor(
+          String(row._id),
+          'story',
+          options,
+          row.visibility === 'everyone',
+        )
+      : '';
+    return [
+      `- ${row.title || 'Untitled'} [audio recording]${saved}${link}`,
+      excerpt ? `  In their recording: "${excerpt}"` : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+  });
 }
 
 /**
@@ -417,9 +538,10 @@ async function searchMemories(
   const trimmed = query.trim().slice(0, MAX_QUERY_CHARS);
   const words = await queryWords(userId, trimmed, options.also ?? []);
   const links = {found: options.found};
-  const [stored, said, longTerm] = await Promise.all([
+  const [stored, said, transcripts, longTerm] = await Promise.all([
     searchStoredMemories(userId, words, links).catch(() => null),
     searchConversations(userId, words, links).catch(() => []),
+    searchFileTranscripts(userId, words, links).catch(() => []),
     withTimeout(
       (options.found
         ? getLongTermRecall(userId, trimmed, {links: true}).then(recall => {
@@ -446,6 +568,25 @@ async function searchMemories(
   if (said.length) {
     sections.push(
       `From past conversations (their own words):\n${said.join('\n')}`,
+    );
+  }
+  // Audio recordings whose content was only indexed on the File, not the story body.
+  // De-duplicate: exclude recordings already returned by the stored-memory search.
+  const storedIds = new Set(
+    (stored ?? []).flatMap(line => {
+      const match = line.match(/\[link: \/stories\/([^\]]+)\]/);
+      return match ? [match[1]] : [];
+    }),
+  );
+  const newTranscripts = (transcripts ?? []).filter(
+    line =>
+      !storedIds.has(
+        (line.match(/\[link: \/stories\/([^\]]+)\]/) ?? [])[1] ?? '',
+      ),
+  );
+  if (newTranscripts.length) {
+    sections.push(
+      `Matching audio recordings (transcript content):\n${newTranscripts.join('\n')}`,
     );
   }
   if (longTerm.trim()) {

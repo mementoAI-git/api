@@ -103,6 +103,15 @@ export interface IUser {
   bg_music?: string;
   chat_voice?: string;
   chat_voice_provider?: string;
+  /** Your Memento's name and look, shared by every device. */
+  digital_mind?: {
+    name: string;
+    style: string;
+    colour: string;
+    updated_at?: Date;
+  };
+  /** One-time consent before chat and voice reach the AI service. */
+  ai_consent?: {version: number; accepted_at: Date};
   fullname?: string | null;
   newsletter_subscriber: boolean;
   created_at: string;
@@ -182,6 +191,17 @@ const user = new Schema<IUser>(
     chat_voice_provider: {
       type: String,
       default: 'gemini',
+    },
+    digital_mind: {
+      type: new Schema(
+        {name: String, style: String, colour: String, updated_at: Date},
+        {_id: false},
+      ),
+      default: undefined,
+    },
+    ai_consent: {
+      type: new Schema({version: Number, accepted_at: Date}, {_id: false}),
+      default: undefined,
     },
     two_factor: {
       secret: {

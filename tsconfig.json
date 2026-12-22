@@ -6,7 +6,10 @@
     "esModuleInterop": true,
     "resolveJsonModule": true,
     "skipLibCheck": true,
-    "strict": false
+    "strict": false,
+    "paths": {
+      "@anomaly/tear/mbt": ["./node_modules/@anomaly/tear/dist/mbt/index.d.ts"]
+    }
   },
   "include": [
     "src/**/*.ts",

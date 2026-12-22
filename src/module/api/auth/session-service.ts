@@ -3,6 +3,7 @@ import type {HydratedDocument} from 'mongoose';
 import type {RequestContext} from '../../../contracts/response';
 import type {SessionClaims, SessionPayload} from '../../../contracts/session';
 import {toPublicUser} from '../../../contracts/public-user';
+import {withPhotoUrls} from '../../../services/profile-picture';
 import {createTokenPair, verifyRefreshToken} from '../../../utils/helpers';
 import {
   ForbiddenException,
@@ -35,14 +36,14 @@ export function refreshTokenMatches(token: string, hash: string): boolean {
   return actual.length === expected.length && timingSafeEqual(actual, expected);
 }
 
-function sessionPayload(
+async function sessionPayload(
   user: HydratedDocument<IUser>,
   tokens: ReturnType<typeof createTokenPair>,
-): SessionPayload {
+): Promise<SessionPayload> {
   const onboardingStatus = user.onboarding_status || 'never';
   return {
     ...tokens,
-    user: toPublicUser(user.toObject({virtuals: true})),
+    user: await withPhotoUrls(toPublicUser(user.toObject({virtuals: true}))),
     onboarding_status: onboardingStatus,
   };
 }

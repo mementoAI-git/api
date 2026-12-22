@@ -7,10 +7,12 @@ import {
   expect,
   it,
 } from 'vitest';
+import {Types} from 'mongoose';
 
 import Memory from '../../src/module/database/model/memory';
 import MemoryEmbedding from '../../src/module/database/model/memory-embedding';
 import Message from '../../src/module/database/model/message';
+import File from '../../src/module/database/model/file';
 import {setEmbedderForTests} from '../../src/services/embeddings';
 import {
   indexMessages,
@@ -207,5 +209,65 @@ describe('in-house memory embeddings', () => {
 
     expect(await pruneOrphans()).toBe(1);
     expect(await MemoryEmbedding.countDocuments()).toBe(0);
+  });
+
+  it('indexes the File transcript for an audio story with no written body', async () => {
+    const user = await createUserFixture();
+    const file = await File.create({
+      name: `rec-${new Types.ObjectId()}`,
+      type: 'audio/mp4',
+      size: 100,
+      user: user.id,
+      provider: 's3',
+      transcription: {
+        full_text: 'I went to the beach with my grandma.',
+        segments: [],
+      },
+    });
+    await Memory.create({
+      user: user.id,
+      type: 'story',
+      status: 'save',
+      title: 'Beach day',
+      body: '',
+      capture_source: 'quick',
+      attachments: [String(file._id)],
+    });
+
+    await indexStories({user: user.id});
+    forgetCachedVectors(user.id);
+
+    const matches = await semanticSearch(user.id, 'grandma beach');
+    expect(matches[0]?.text).toContain('grandma');
+  });
+
+  it('does not re-fetch transcripts for voice call stories (body already has the transcript)', async () => {
+    const user = await createUserFixture();
+    const file = await File.create({
+      name: `vcall-${new Types.ObjectId()}`,
+      type: 'audio/mp4',
+      size: 100,
+      user: user.id,
+      provider: 's3',
+      transcription: {
+        full_text: 'You: Hi Memento: Hello',
+        segments: [],
+      },
+    });
+    await Memory.create({
+      user: user.id,
+      type: 'story',
+      status: 'save',
+      title: 'Morning call',
+      body: '<p><strong>You</strong> I visited Lagos last weekend</p>',
+      capture_source: 'voice_call',
+      attachments: [String(file._id)],
+    });
+
+    await indexStories({user: user.id});
+    forgetCachedVectors(user.id);
+
+    const matches = await semanticSearch(user.id, 'Lagos');
+    expect(matches[0]?.text).toContain('Lagos');
   });
 });

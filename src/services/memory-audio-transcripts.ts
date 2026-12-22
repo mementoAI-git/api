@@ -3,6 +3,9 @@ import {logger} from '../utils';
 
 const VOICE_TYPE = /^(audio\/|video\/webm)/i;
 
+/** How much of an audio transcript to include in context summaries (characters). */
+const STORED_TRANSCRIPT_CONTEXT_CHARS = 1500;
+
 function idsOf(attachments: unknown[] = []): string[] {
   return attachments.map(attachment =>
     typeof attachment === 'object' && attachment && '_id' in attachment
@@ -18,6 +21,34 @@ async function loadVoiceFiles(userId: string, attachments: unknown[] = []) {
     .select('_id type')
     .lean();
   return files.filter(file => VOICE_TYPE.test(file.type || ''));
+}
+
+/**
+ * Reads the already-stored transcript text from a story's audio file attachments.
+ * Does not trigger new transcription. Returns '' when the story has no audio
+ * attachments, or none have been transcribed yet.
+ *
+ * Used by chat tools and the memory context builder so the AI can read what
+ * was recorded without re-running ASR.
+ */
+export async function readStoredAudioTranscript(
+  userId: string,
+  attachments: unknown[] = [],
+  options: {maxChars?: number} = {},
+): Promise<string> {
+  const voiceFiles = await loadVoiceFiles(userId, attachments);
+  if (!voiceFiles.length) return '';
+  const fileIds = voiceFiles.map(f => String(f._id));
+  const rows = await File.find({_id: {$in: fileIds}})
+    .select('transcription')
+    .lean<{transcription?: {full_text?: string}}[]>();
+  const texts = rows
+    .map(row => row.transcription?.full_text?.trim() ?? '')
+    .filter(Boolean);
+  if (!texts.length) return '';
+  const joined = texts.join('\n\n');
+  const max = options.maxChars ?? STORED_TRANSCRIPT_CONTEXT_CHARS;
+  return joined.length > max ? `${joined.slice(0, max)}…` : joined;
 }
 
 export async function memoryHasVoiceRecording(

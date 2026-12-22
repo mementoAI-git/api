@@ -35,6 +35,7 @@ import {
 } from '../../../utils/helpers';
 import {
   BadRequestException,
+  ConflictException,
   NotFoundException,
   ServiceError,
   UnauthorizedException,
@@ -90,14 +91,33 @@ async function create2FAPendingToken(
   return token;
 }
 
-async function consume2FAPendingToken(token: string) {
+type PendingTwoFactor = {userId: string; remember_for_30_days: boolean};
+
+/** Wrong codes allowed on one sign-in before it must start again. */
+const TWO_FA_MAX_ATTEMPTS = 5;
+
+async function read2FAPendingToken(
+  token: string,
+): Promise<PendingTwoFactor | null> {
   const raw = await redis.get(`${TWO_FA_PREFIX}${token}`);
-  if (!raw) return null;
-  await redis.del(`${TWO_FA_PREFIX}${token}`);
-  return JSON.parse(raw.toString()) as {
-    userId: string;
-    remember_for_30_days: boolean;
-  };
+  return raw ? (JSON.parse(raw.toString()) as PendingTwoFactor) : null;
+}
+
+/** Uses the sign-in up once its code is right; null if another request did. */
+async function consume2FAPendingToken(token: string) {
+  const raw = await redis.getDel(`${TWO_FA_PREFIX}${token}`);
+  await redis.del(`${TWO_FA_PREFIX}${token}:attempts`);
+  return raw ? (JSON.parse(raw.toString()) as PendingTwoFactor) : null;
+}
+
+/** Counts a wrong code; the sign-in ends after TWO_FA_MAX_ATTEMPTS of them. */
+async function record2FAFailure(token: string): Promise<boolean> {
+  const key = `${TWO_FA_PREFIX}${token}:attempts`;
+  const attempts = await redis.incr(key);
+  if (attempts === 1) await redis.expire(key, TWO_FA_TTL);
+  if (attempts < TWO_FA_MAX_ATTEMPTS) return true;
+  await redis.del([`${TWO_FA_PREFIX}${token}`, key]);
+  return false;
 }
 
 type AuthClientContext = Pick<RequestContext, 'client'> &
@@ -405,20 +425,25 @@ export async function login(
   const {email, password, remember_for_30_days = false} = payload;
   const user = await User.findOne({email});
   if (!user) {
-    throw new NotFoundException('User not found');
+    throw new BadRequestException('Incorrect email or password');
   }
   assertCanAuthenticate(user, {allowDeactivated: true});
   if (isEmpty(user.password)) {
-    throw new NotFoundException('Please set your password');
+    throw new BadRequestException('Incorrect email or password');
   }
 
   const is_match = await bcrypt.compare(password, `${user?.password}`);
   if (!is_match) {
-    throw new BadRequestException('Incorrect password');
+    throw new BadRequestException('Incorrect email or password');
   }
   if (!user.verified) {
     const delivery = emailDelivery(context);
-    await mail.sendLink(email, user.first_name, 'verify', delivery);
+    const cooldownKey = `verify:cooldown:${email}`;
+    const recentlySent = await redis.get(cooldownKey);
+    if (!recentlySent) {
+      await mail.sendLink(email, user.first_name, 'verify', delivery);
+      await redis.set(cooldownKey, '1', {EX: 2 * 60});
+    }
     throw new BadRequestException('Please verify your email address', {
       requires_verification: true,
       email,
@@ -455,7 +480,9 @@ export async function verify2FALogin(
 ) {
   const {two_fa_token, code} = payload;
 
-  const pending = await consume2FAPendingToken(two_fa_token);
+  // A wrong code leaves the sign-in usable for another try (up to
+  // TWO_FA_MAX_ATTEMPTS); only the right code uses it up.
+  const pending = await read2FAPendingToken(two_fa_token);
   if (!pending) {
     throw new BadRequestException(
       'Invalid or expired 2FA session. Please log in again.',
@@ -475,7 +502,19 @@ export async function verify2FALogin(
     token: code,
     window: 1,
   });
-  if (!isValid) throw new BadRequestException('Invalid 2FA code');
+  if (!isValid) {
+    if (await record2FAFailure(two_fa_token)) {
+      throw new BadRequestException('Invalid 2FA code');
+    }
+    throw new BadRequestException(
+      'Too many incorrect codes. Please log in again.',
+    );
+  }
+  if (!(await consume2FAPendingToken(two_fa_token))) {
+    throw new BadRequestException(
+      'Invalid or expired 2FA session. Please log in again.',
+    );
+  }
   await restoreIfDeactivated(user);
 
   const expires_in = pending.remember_for_30_days ? 30 : 7;
@@ -687,7 +726,9 @@ export async function register(
   const {email, first_name, last_name} = payload;
   const user = await User.findOne({email});
   if (user) {
-    throw new NotFoundException('User with this email address already exists');
+    throw new ConflictException(
+      'An account with this email already exists. Log in instead.',
+    );
   }
 
   const password = await hashPassword(payload.password);
@@ -748,13 +789,11 @@ export async function sendLink(
 ) {
   const {email, type = 'reset'} = payload;
   const user = await User.findOne({email});
-  if (!user) {
-    throw new NotFoundException('User not found');
-  }
-
   const deliveryMode = emailDelivery(context, payload.delivery);
 
-  await mail.sendLink(email, user.first_name, type, deliveryMode);
+  // Answer the same whether or not the account exists, so this form can't be
+  // used to find out who has one. Only real accounts get an email.
+  if (user) await mail.sendLink(email, user.first_name, type, deliveryMode);
 
   return {
     message: `${type === 'reset' ? (deliveryMode === 'code' ? 'Password reset code' : 'Reset link') : deliveryMode === 'code' ? 'Verification code' : 'Verification link'} has been sent successfully`,

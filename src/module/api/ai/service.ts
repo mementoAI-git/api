@@ -1,3 +1,4 @@
+import {reactToHostMessage} from './message-reactions';
 import * as connectionVoice from '../people/voice';
 import {assertOwnedMemory} from '../memory/access';
 import {conversationPersisted} from '../../../services/growth-events';
@@ -71,10 +72,16 @@ import {
 } from './voice/screen-control-declarations';
 import {VOICE_PROMPT_VERSION} from '../../../utils/ai-prompt/voice';
 import {
+  groq,
   shouldRunAsrShadow,
   transcribeWithConfiguredAsr,
   transcribeWithShadowProvider,
 } from '../../../services/asr';
+import {loadTranscriptionVocabulary} from '../../../services/asr/vocabulary';
+import {
+  createDictationPrompt,
+  tidyDictation,
+} from '../../../services/asr/dictation-cleanup';
 import {
   getPromptRegistrySnapshot,
   getPromptVersion,
@@ -766,7 +773,12 @@ export async function handleStreaming(
       $inc: {message_count: 2},
       $set: {last_active: dayjs().toDate()},
     });
-    if (completed) await conversationPersisted(user, memory, 'text');
+    if (completed) {
+      await conversationPersisted(user, memory, 'text');
+      // Memento may react to what the host shared; in the background, never blocking.
+      if (userMessage)
+        void reactToHostMessage(user, memory, userMessage, finalText);
+    }
     void queueMemorySearch(user, memory);
 
     if (userMessage && isSignificantMessage(userMessage)) {
@@ -924,7 +936,10 @@ export async function transcribeAudio(
   }
 
   const textOnly = input.kind === 'recording';
-  const prompt = prompts.createTranscriptionPrompt(textOnly);
+  const cleanup = input.kind === 'recording' && input.cleanup === true;
+  const prompt = cleanup
+    ? createDictationPrompt()
+    : prompts.createTranscriptionPrompt(textOnly);
   const transcriptionPromptVersion = getPromptVersion('transcription');
   void recordAiMetric({
     event: 'prompt_version_used',
@@ -947,10 +962,14 @@ export async function transcribeAudio(
     );
   }
 
+  const vocabulary = await loadTranscriptionVocabulary(
+    ownerId ?? (file?.user ? String(file.user) : undefined),
+  );
   const result = await transcribeWithConfiguredAsr({
     transcriptionPrompt: prompt,
     textOnly,
     processedFilePart: processedFile,
+    vocabulary,
   });
   void recordAiMetric({
     event: 'ai_route',
@@ -961,8 +980,15 @@ export async function transcribeAudio(
     used_fallback: result.usedFallback,
     fallback_count: result.usedFallback ? 1 : 0,
     token_usage: result.tokenUsage,
-    metadata: {architecture: 'phase1_asr_abstraction_with_fallback'},
+    metadata: {architecture: 'phase1_asr_abstraction_with_fallback', cleanup},
   });
+  // Gemini tidies in the same pass; Whisper only hears, so its text is tidied after.
+  if (cleanup && result.provider === groq.providerId) {
+    result.data = {
+      ...result.data,
+      full_text: await tidyDictation(result.data.full_text ?? ''),
+    };
+  }
 
   if (shouldRunAsrShadow()) {
     void (async () => {
@@ -971,6 +997,7 @@ export async function transcribeAudio(
           transcriptionPrompt: prompt,
           textOnly,
           processedFilePart: processedFile,
+          vocabulary,
         });
         if (!shadow) return;
         const primaryShape = getTranscriptionSummaryShape(result.data);
@@ -2282,5 +2309,62 @@ export async function getSpokenReply(
   return {
     message: 'Spoken reply generated',
     data: await synthesizeSpokenReply(text, voiceName, signal),
+  };
+}
+
+export async function renameConversation(
+  conversationId: string,
+  title: string,
+  userId: string,
+) {
+  const conversation = await Memory.findOne({
+    _id: conversationId,
+    user: userId,
+    type: 'conversation',
+    status: {$ne: 'deleted'},
+  });
+  if (!conversation) {
+    throw new NotFoundException('Conversation not found');
+  }
+  conversation.title = title;
+  await conversation.save();
+  return {
+    message: 'Conversation renamed successfully',
+    data: {_id: conversation._id, title: conversation.title},
+  };
+}
+
+export async function deleteConversation(
+  conversationId: string,
+  userId: string,
+) {
+  const conversation = await Memory.findOne({
+    _id: conversationId,
+    user: userId,
+    type: 'conversation',
+    status: {$ne: 'deleted'},
+  });
+  if (!conversation) {
+    throw new NotFoundException('Conversation not found');
+  }
+
+  // If this is the user's primary conversation, clear it
+  await User.updateOne(
+    {_id: userId, primary_conversation_id: conversationId},
+    {$set: {primary_conversation_id: null}},
+  );
+
+  // Soft-delete the conversation
+  await Memory.updateOne(
+    {_id: conversationId},
+    {$set: {status: 'deleted', deleted_at: new Date()}},
+  );
+
+  // Delete associated messages
+  await Message.deleteMany({memory: conversationId, user: userId});
+
+  return {
+    message: 'Conversation deleted successfully',
+    data: {_id: conversationId},
   };
 }

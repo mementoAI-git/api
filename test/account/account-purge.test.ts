@@ -12,6 +12,7 @@ import BillingWebhookEvent from '../../src/module/database/model/billing-webhook
 import Bookmark from '../../src/module/database/model/bookmarks';
 import Capsule from '../../src/module/database/model/capsule';
 import DailyAiPromptCache from '../../src/module/database/model/daily-ai-prompt-cache';
+import ExploreQuestionState from '../../src/module/database/model/explore-question-state';
 import Feedback from '../../src/module/database/model/feedback';
 import File from '../../src/module/database/model/file';
 import {FeatureFlagAudit} from '../../src/module/database/model/feature-flag-audit';
@@ -20,11 +21,21 @@ import Memory from '../../src/module/database/model/memory';
 import Message from '../../src/module/database/model/message';
 import MemoryEmbedding from '../../src/module/database/model/memory-embedding';
 import VoiceAction from '../../src/module/database/model/voice-action';
+import VoiceCall from '../../src/module/database/model/voice-call';
+import VoiceUsage from '../../src/module/database/model/voice-usage';
+import PeopleConversation from '../../src/module/database/model/people-conversation';
+import PeopleReaction from '../../src/module/database/model/people-reaction';
+import PeopleTurn from '../../src/module/database/model/people-turn';
+import PeopleVoiceSession from '../../src/module/database/model/people-voice-session';
+import SharedItem from '../../src/module/database/model/shared-item';
+import SharedSpace from '../../src/module/database/model/shared-space';
 import PendingInsight from '../../src/module/database/model/pending-insight';
 import Persona from '../../src/module/database/model/persona';
 import PurgeCommand from '../../src/module/database/model/purge-command';
 import PurgeStage from '../../src/module/database/model/purge-stage';
+import PublicProfile from '../../src/module/database/model/public-profile';
 import PushDevice from '../../src/module/database/model/push-device';
+import StorageReservation from '../../src/module/database/model/storage-reservation';
 import Subscription from '../../src/module/database/model/subscription';
 import Usage from '../../src/module/database/model/usage';
 import mail from '../../src/module/mail';
@@ -114,6 +125,7 @@ describe('account purge pipeline', () => {
         'Capsule',
         'CapsuleDelivery',
         'DailyAiPromptCache',
+        'ExploreQuestionState',
         'FeatureFlagAudit',
         'Feedback',
         'File',
@@ -127,13 +139,23 @@ describe('account purge pipeline', () => {
         'Message',
         'ObservationView',
         'PendingInsight',
+        'PeopleConversation',
+        'PeopleReaction',
+        'PeopleTurn',
+        'PeopleVoiceSession',
         'Persona',
+        'PublicProfile',
         'PushDevice',
+        'SharedItem',
+        'SharedSpace',
+        'StorageReservation',
         'StoreNotificationEvent',
         'Subscription',
         'Usage',
         'User',
         'VoiceAction',
+        'VoiceCall',
+        'VoiceUsage',
       ].sort(),
     );
 
@@ -369,6 +391,162 @@ describe('account purge pipeline', () => {
       last_name: '',
       passkeys: [],
     });
+  });
+
+  it('deletes what was kept with connections, both ways, and nobody else’s', async () => {
+    const [user, friend, other] = await Promise.all([
+      createUserFixture({
+        connection_memento_state: 'active',
+        connection_memento: {
+          approved_context: 'Grew up by the sea',
+          revision: 'r',
+          updated_at: new Date(),
+        },
+      }),
+      createUserFixture(),
+      createUserFixture(),
+    ]);
+    const connect = async (a: string, b: string) => {
+      const space = [a, b].sort().join(':');
+      const [user_a, user_b] = space.split(':');
+      await SharedSpace.create({_id: space, user_a, user_b});
+      await SharedItem.create({
+        _id: `${space}:story`,
+        shared_space_id: space,
+        source_id: 'story',
+        contributor_user_id: b,
+        kind: 'story',
+        shared_via: 'direct',
+        shared_at: new Date(),
+      });
+      await PeopleReaction.create({
+        _id: `${space}:story:${b}`,
+        shared_space_id: space,
+        source_id: 'story',
+        user_id: b,
+        emoji: '💛',
+      });
+      for (const [viewer, owner] of [
+        [a, b],
+        [b, a],
+      ]) {
+        const conversation_id = `${space}:${viewer}`;
+        await PeopleConversation.create({
+          _id: conversation_id,
+          viewer_user_id: viewer,
+          memento_owner_user_id: owner,
+          shared_space_id: space,
+        });
+        await PeopleTurn.create({
+          _id: `${conversation_id}:1:user`,
+          conversation_id,
+          request_id: '1',
+          role: 'user',
+          text: 'Private question',
+        });
+        await PeopleVoiceSession.create({
+          _id: conversation_id,
+          viewer_id: viewer,
+          owner_id: owner,
+          base_revision: 'r',
+          expires_at: new Date(Date.now() + 60_000),
+        });
+      }
+      return space;
+    };
+    const ended = await connect(user.id!, friend.id!);
+    // Voice calls save turns without a conversation row.
+    await PeopleConversation.deleteOne({_id: `${ended}:${user.id}`});
+    const kept = await connect(friend.id!, other.id!);
+    const theirStory = await Memory.create({user: friend.id, title: 'Theirs'});
+
+    await deleteUser(user.id!);
+    await endGracePeriod(user.id!);
+    const command = await PurgeCommand.findOne({user_id: user.id}).orFail();
+    await processPurgeCommand(command.id);
+
+    const ids = async (rows: PromiseLike<{_id: unknown}[]>) =>
+      (await rows).map(row => String(row._id)).sort();
+    const directions = [`${kept}:${friend.id}`, `${kept}:${other.id}`].sort();
+    expect(await ids(PeopleTurn.find().lean())).toEqual(
+      directions.map(id => `${id}:1:user`),
+    );
+    expect(await ids(PeopleConversation.find().lean())).toEqual(directions);
+    expect(await ids(PeopleVoiceSession.find().lean())).toEqual(directions);
+    expect(await ids(SharedSpace.find().lean())).toEqual([kept]);
+    expect(await ids(SharedItem.find().lean())).toEqual([`${kept}:story`]);
+    expect(await ids(PeopleReaction.find().lean())).toEqual([
+      `${kept}:story:${other.id}`,
+    ]);
+    expect(await Memory.exists({_id: theirStory.id})).toBeTruthy();
+    const tombstone = await User.findById(user.id)
+      .select('+connection_memento')
+      .lean();
+    expect(tombstone?.connection_memento_state).toBe('private');
+    expect(tombstone?.connection_memento?.approved_context).toBeFalsy();
+  });
+
+  it('deletes calls, the public profile and usage records, and nobody else’s', async () => {
+    const digital_mind = {name: 'Juno', style: 'orb', colour: 'blue'};
+    const [user, other] = await Promise.all([
+      createUserFixture({digital_mind}),
+      createUserFixture({digital_mind}),
+    ]);
+    for (const id of [user.id!, other.id!]) {
+      await VoiceCall.create({
+        user: id,
+        session_id: 'call',
+        summary: {
+          text: 'Talked about their mother',
+          key_points: ['Private'],
+          generated_at: new Date(),
+          prompt_version: '1',
+        },
+      });
+      await VoiceUsage.create({
+        user: id,
+        call_started_at: 1,
+        month: '2026-12',
+        seconds: 60,
+      });
+      await PublicProfile.create({
+        user: id,
+        token: `token-${id}`,
+        display_name: 'Private name',
+        bio: 'Private bio',
+      });
+      await ExploreQuestionState.create({
+        user: id,
+        prompt: 'question',
+        status: 'skipped',
+      });
+      await StorageReservation.create({
+        reservation_id: `reservation-${id}`,
+        user_id: id,
+        requested_bytes: 1,
+        limit_bytes: 10,
+        status: 'committed',
+        expires_at: new Date(),
+      });
+    }
+
+    await deleteUser(user.id!);
+    await endGracePeriod(user.id!);
+    const command = await PurgeCommand.findOne({user_id: user.id}).orFail();
+    await processPurgeCommand(command.id);
+
+    const owners = [
+      await VoiceCall.distinct('user'),
+      await VoiceUsage.distinct('user'),
+      await PublicProfile.distinct('user'),
+      await ExploreQuestionState.distinct('user'),
+      await StorageReservation.distinct('user_id'),
+    ];
+    expect(owners).toEqual(owners.map(() => [other.id]));
+    expect((await User.findById(user.id).lean())?.digital_mind).toBeUndefined();
+    expect((await User.findById(other.id).lean())?.digital_mind?.name).toBe(
+      'Juno',
+    );
   });
 
   it('resumes at the failed stage without repeating completed storage cleanup', async () => {

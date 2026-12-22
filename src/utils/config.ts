@@ -47,13 +47,19 @@ export function storageQuotaEnforced(
   return env.STORAGE_QUOTA_ENFORCEMENT_ENABLED !== 'false';
 }
 export const STORAGE_QUOTA_ENFORCEMENT_ENABLED = storageQuotaEnforced();
-export const CORS_ALLOWED_ORIGINS = (
-  process.env.CORS_ALLOWED_ORIGINS ||
-  'http://localhost:5173,https://app.mymemento.io,https://dev.mymemento.io,https://www.mymemento.io,https://mymemento.io'
-)
-  .split(',')
-  .map(value => value.trim())
-  .filter(Boolean);
+export function corsAllowedOrigins(
+  env: Record<string, string | undefined> = process.env,
+): string[] {
+  const origins = (
+    env.CORS_ALLOWED_ORIGINS ||
+    'http://localhost:5173,https://app.mymemento.io,https://dev.mymemento.io,https://www.mymemento.io,https://mymemento.io'
+  ).split(',');
+  // Browsers send Origin on staff sign-in, so the console must be allowed too.
+  return [...origins, env.STAFF_ORIGIN || '']
+    .map(value => value.trim())
+    .filter(Boolean);
+}
+export const CORS_ALLOWED_ORIGINS = corsAllowedOrigins();
 export const AI_SLO_ERROR_RATE_MAX = Number(
   process.env.AI_SLO_ERROR_RATE_MAX || 0.03,
 );

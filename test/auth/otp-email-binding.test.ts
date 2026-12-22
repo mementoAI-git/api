@@ -29,7 +29,9 @@ function fakeRedis() {
   vi.spyOn(redis, 'set').mockImplementation((async (
     key: string,
     value: string,
+    options?: {condition?: string},
   ) => {
+    if (options?.condition === 'XX' && !store.has(key)) return null;
     store.set(key, String(value));
     return 'OK';
   }) as never);
@@ -44,6 +46,11 @@ function fakeRedis() {
   }) as never);
   vi.spyOn(redis, 'incr').mockImplementation((async (key: string) => {
     const next = Number(store.get(key) ?? 0) + 1;
+    store.set(key, String(next));
+    return next;
+  }) as never);
+  vi.spyOn(redis, 'decr').mockImplementation((async (key: string) => {
+    const next = Number(store.get(key) ?? 0) - 1;
     store.set(key, String(next));
     return next;
   }) as never);
@@ -162,5 +169,35 @@ describe('6-digit email codes are bound to their email', () => {
     const link = await otp.create(user.email, 'verify');
 
     expect((await post('/auth/verify-email', {token: link})).status).toBe(200);
+  });
+  it('never brings back a reset code consumed while it was being checked', async () => {
+    const email = 'race@example.com';
+    const code = await newCode(email, 'reset');
+    const key = `otp:reset:${code}`;
+    // markChecked reads the code, a reset consumes it, then markChecked writes.
+    const stale = await redis.get(key);
+    expect((await otp.consume(code, 'reset', email)).valid).toBe(true);
+    vi.mocked(redis.get).mockResolvedValueOnce(stale as never);
+    await otp.markChecked(code, 'reset');
+
+    expect(await redis.get(key)).toBeNull();
+    expect((await otp.consume(code, 'reset')).valid).toBe(false);
+  });
+
+  it('evaluates at most five wrong guesses sent at the same time', async () => {
+    const email = 'parallel@example.com';
+    const code = await newCode(email, 'reset');
+    const wrong = code === '000000' ? '111111' : '000000';
+    const lookups = () =>
+      vi
+        .mocked(redis.get)
+        .mock.calls.filter(([key]) => key === `otp:reset:${wrong}`).length;
+
+    await Promise.all(
+      Array.from({length: 10}, () => otp.verify(wrong, 'reset', email)),
+    );
+
+    expect(lookups()).toBeLessThanOrEqual(5);
+    expect((await otp.verify(code, 'reset', email)).valid).toBe(false);
   });
 });

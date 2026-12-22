@@ -82,9 +82,12 @@ describe('authentication completion paths', () => {
     const user = await createUserFixture({
       two_factor: {enabled: true, secret: 'totp-secret'},
     });
-    vi.spyOn(redis, 'get').mockResolvedValue(
-      JSON.stringify({userId: user.id, remember_for_30_days: true}),
-    );
+    const pending = JSON.stringify({
+      userId: user.id,
+      remember_for_30_days: true,
+    });
+    vi.spyOn(redis, 'get').mockResolvedValue(pending);
+    vi.spyOn(redis, 'getDel').mockResolvedValue(pending);
     vi.spyOn(redis, 'del').mockResolvedValue(1);
     vi.spyOn(speakeasy.totp, 'verify').mockReturnValue(true);
 

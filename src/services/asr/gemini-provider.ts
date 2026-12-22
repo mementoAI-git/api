@@ -1,6 +1,7 @@
 import {createUserContent} from '@google/genai';
 import gemini, {GEMINI_MODEL} from '../gemini';
 import {extractJson} from '../../utils/helpers';
+import {vocabularyInstruction} from './vocabulary';
 import {ITranscriptionData} from '../../module/database/model/file';
 import {
   AsrProvider,
@@ -21,7 +22,7 @@ export class GeminiAsrProvider implements AsrProvider {
     input: AsrTranscriptionInput,
   ): Promise<AsrTranscriptionResult> {
     const contents = createUserContent([
-      input.transcriptionPrompt,
+      input.transcriptionPrompt + vocabularyInstruction(input.vocabulary),
       input.processedFilePart as any,
     ]);
     const response = await gemini.models.generateContent({

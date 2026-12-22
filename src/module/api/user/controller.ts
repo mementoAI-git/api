@@ -1,3 +1,4 @@
+import * as companion from './companion';
 import {referrals} from './referrals';
 import {FRONTEND_URL} from '../../../utils/config';
 import {NextFunction, Response} from 'express';
@@ -88,7 +89,11 @@ export async function setPassword(
 ) {
   try {
     validateRequest(req);
-    const {message, data} = await service.setPassword(req.body, req.auth.id);
+    const {message, data} = await service.setPassword(
+      req.body,
+      req.auth.id,
+      req.auth.sid,
+    );
 
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
@@ -217,7 +222,11 @@ export async function disable2FA(
   next: NextFunction,
 ) {
   try {
-    const {message, data} = await service.disable2FA(req.auth.id);
+    const {code, password} = req.body ?? {};
+    const {message, data} = await service.disable2FA(req.auth.id, {
+      code,
+      password,
+    });
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
     next(error);
@@ -482,6 +491,38 @@ export async function getReferrals(
       'Invite details retrieved',
       data,
     );
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function updateDigitalMind(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await companion.setDigitalMind(
+      req.auth.id,
+      req.body,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function acceptAiConsent(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await companion.acceptAiConsent(
+      req.auth.id,
+      req.body.version,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
     next(error);
   }

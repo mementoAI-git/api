@@ -5,6 +5,8 @@ export interface AsrTranscriptionInput {
   /** Dictation needs only text; stored files still need timed segments. */
   textOnly?: boolean;
   processedFilePart: unknown;
+  /** Names the speaker is likely to say, as spelling hints. */
+  vocabulary?: string[];
 }
 
 export interface AsrTranscriptionResult {

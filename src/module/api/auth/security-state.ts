@@ -1,9 +1,11 @@
+import dayjs from 'dayjs';
 import type {SessionClaims} from '../../../contracts/session';
 import {
   deleteCacheValue,
   getCachedJson,
   setCachedJson,
 } from '../../../services/redis';
+import logger from '../../../utils/logger';
 import {UnauthorizedException} from '../../../utils/service-error';
 import {isStagingAccountAllowed} from '../../../utils/staging-access';
 import AuthSession from '../../database/model/auth-session';
@@ -17,6 +19,7 @@ export type SecurityState = {
   purge_status: 'active' | 'purge_pending' | 'purged';
   session_version: number;
   email: string | null;
+  last_seen?: string | null;
 };
 
 function cacheKey(userId: string): string {
@@ -31,7 +34,7 @@ async function loadSecurityState(
   if (cached && 'email' in cached) return cached;
 
   const user = await User.findById(userId)
-    .select('deleted disabled purge_status session_version email')
+    .select('deleted disabled purge_status session_version email last_seen')
     .lean();
   if (!user) return null;
 
@@ -41,9 +44,32 @@ async function loadSecurityState(
     purge_status: user.purge_status || 'active',
     session_version: user.session_version || 0,
     email: user.email || null,
+    last_seen: user.last_seen || null,
   };
   await setCachedJson(cacheKey(userId), state, CACHE_TTL_SECONDS);
   return state;
+}
+
+/**
+ * Records the day a member last used Memento, writing at most once a day. The
+ * filter keeps requests that still hold a cached older date from rewriting it.
+ * A failed write must never sign anyone out.
+ */
+async function recordLastSeen(
+  userId: string,
+  state: SecurityState,
+): Promise<void> {
+  const today = dayjs().format('YYYY-MM-DD');
+  if (state.last_seen === today) return;
+  try {
+    await User.updateOne(
+      {_id: userId, last_seen: {$ne: today}},
+      {$set: {last_seen: today}},
+      {timestamps: false},
+    );
+  } catch (error) {
+    logger.warn({err: error}, 'Could not record last seen');
+  }
 }
 
 export async function invalidateSecurityState(userId: string): Promise<void> {
@@ -79,4 +105,6 @@ export async function assertActiveSecurityState(
       throw new UnauthorizedException('Session is no longer active');
     }
   }
+
+  await recordLastSeen(claims.id, state);
 }

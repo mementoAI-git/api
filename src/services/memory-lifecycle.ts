@@ -8,6 +8,7 @@ import PendingInsight from '../module/database/model/pending-insight';
 import {removeMemoryFromInsights} from './insights';
 import Capsule from '../module/database/model/capsule';
 import SharedItem from '../module/database/model/shared-item';
+import PeopleReaction from '../module/database/model/people-reaction';
 import {BadRequestException, NotFoundException} from '../utils/service-error';
 import {deleteFileEverywhere} from './storage';
 import logger from '../utils/logger';
@@ -155,6 +156,7 @@ async function purgeClaimedMemory(memory: HydratedDocument<IMemory>) {
       ...messages.flatMap(message => message.attatchments || []),
     ]),
   ];
+  let removedFiles = 0;
   for (const id of fileIds) {
     const [otherMemory, otherMessage, capsule, shared] = await Promise.all([
       Memory.exists({_id: {$ne: memory.id}, attachments: id}),
@@ -185,6 +187,7 @@ async function purgeClaimedMemory(memory: HydratedDocument<IMemory>) {
       }
     }
     await File.deleteOne({_id: file.id, deleted: true});
+    removedFiles++;
   }
   await Promise.all([
     Message.deleteMany({memory: memory.id}),
@@ -193,6 +196,7 @@ async function purgeClaimedMemory(memory: HydratedDocument<IMemory>) {
     PendingInsight.deleteMany({memory: memory.id}),
     removeMemoryFromInsights(memory.id),
     SharedItem.deleteMany({source_id: memory.id}),
+    PeopleReaction.deleteMany({source_id: memory.id}),
     Capsule.updateMany({memories: memory.id}, {$pull: {memories: memory.id}}),
   ]);
   await Memory.deleteOne({
@@ -200,6 +204,22 @@ async function purgeClaimedMemory(memory: HydratedDocument<IMemory>) {
     status: 'deleted',
     purge_requested_at: {$ne: null},
   });
+  // Freed files stop counting against the member's storage now, not at the
+  // nightly reconcile (which still corrects it if this fails).
+  if (removedFiles) {
+    // Loaded lazily: the migration runner imports this file and must not load
+    // the billing models (their auto-built indexes race the migrations).
+    await import('../module/api/billing/storage-quota')
+      .then(({reconcileStorageUsage}) =>
+        reconcileStorageUsage(String(memory.user)),
+      )
+      .catch(error =>
+        logger.warn(
+          {err: error, memoryId: memory.id},
+          'Storage reconcile after purge failed',
+        ),
+      );
+  }
 }
 
 /** A durable claim makes restoration and cleanup mutually exclusive, including retries. */

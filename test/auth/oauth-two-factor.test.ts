@@ -43,6 +43,11 @@ function fakeRedis() {
     store.delete(key);
     return 1;
   }) as never);
+  vi.spyOn(redis, 'getDel').mockImplementation((async (key: string) => {
+    const value = store.get(key) ?? null;
+    store.delete(key);
+    return value;
+  }) as never);
 }
 
 function googleSaysItIs(email: string) {

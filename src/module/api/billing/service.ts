@@ -16,7 +16,9 @@ import {
   ServiceUnavailableException,
   UnauthorizedException,
 } from '../../../utils/service-error';
-import Subscription from '../../database/model/subscription';
+import Subscription, {
+  type PolarSubscriptionSnapshot,
+} from '../../database/model/subscription';
 import Usage from '../../database/model/usage';
 import PromoCode from '../../database/model/promo-code';
 import User from '../../database/model/user';
@@ -45,6 +47,13 @@ import {randomUUID} from 'crypto';
 import {applyStoreSubscriptionSnapshot} from './store-entitlement-service';
 import {STAGING_AUTO_PRO} from '../../../utils/config';
 import {hasUsedTrial} from './trial-eligibility';
+import {
+  decidingPolarSubscription,
+  knownPolarSubscriptions,
+  payingStorePlan,
+  polarPlanFields,
+  polarSnapshotPays,
+} from './provider-plans';
 
 type CheckoutBody = {
   success_url: string;
@@ -222,11 +231,12 @@ export async function createCheckoutSession(
   await Subscription.findOneAndUpdate(
     {user_id: userId},
     {
+      // Only Polar's webhook, once the member has paid, may say the plan is
+      // Polar's. Marking an App Store or Play plan as Polar's here made the
+      // store's later notices (renewal, expiry) be ignored.
       $setOnInsert: {
         user_id: userId,
         has_used_trial: false,
-      },
-      $set: {
         payment_provider: 'polar',
       },
     },
@@ -477,6 +487,18 @@ function mapPolarStatus(
   return 'active';
 }
 
+/** Keeps a stored plan when an event's product maps to none. */
+function withoutUnknownPlan(
+  snapshot: PolarSubscriptionSnapshot,
+): Partial<PolarSubscriptionSnapshot> {
+  const {tier, billing_interval, ...rest} = snapshot;
+  return {
+    ...rest,
+    ...(tier ? {tier} : {}),
+    ...(billing_interval ? {billing_interval} : {}),
+  };
+}
+
 export async function processPolarWebhook(
   payload: Record<string, unknown>,
   deliveryId?: string,
@@ -584,51 +606,68 @@ export async function processPolarWebhook(
       })
         .session(session)
         .lean();
-      if (
-        hasValidProviderModifiedAt &&
-        currentSubscription?.provider_modified_at &&
-        currentSubscription.provider_modified_at > providerModifiedAt
-      ) {
-        return;
+      const subscriptionId =
+        (typeof data.id === 'string' && data.id) ||
+        (typeof data.subscription_id === 'string' && data.subscription_id) ||
+        null;
+      const incoming: PolarSubscriptionSnapshot = {
+        tier,
+        billing_interval: interval,
+        status,
+        cancel_at_period_end: data.cancel_at_period_end === true,
+        ended_at: endedAt,
+        modified_at: hasValidProviderModifiedAt ? providerModifiedAt : null,
+        cancelled_at: data.canceled_at
+          ? new Date(String(data.canceled_at))
+          : null,
+        current_period_start: data.current_period_start
+          ? new Date(String(data.current_period_start))
+          : null,
+        current_period_end: data.current_period_end
+          ? new Date(String(data.current_period_end))
+          : null,
+        trial_ends_at: data.trial_end ? new Date(String(data.trial_end)) : null,
+        provider_customer_id:
+          (typeof data.customer_id === 'string' && data.customer_id) || null,
+      };
+      // Each Polar subscription keeps its own latest snapshot, ordered by its
+      // own timestamps: one subscription's events say nothing about the
+      // order of another's.
+      const known = knownPolarSubscriptions(currentSubscription);
+      const key =
+        subscriptionId ?? currentSubscription?.provider_subscription_id;
+      if (key) {
+        const previous = known[key];
+        const stale = Boolean(
+          incoming.modified_at &&
+            previous?.modified_at &&
+            new Date(previous.modified_at) > incoming.modified_at,
+        );
+        if (!stale) known[key] = {...previous, ...withoutUnknownPlan(incoming)};
       }
+      const chosen = decidingPolarSubscription(known);
+      // A Polar plan no longer paid for must not hide an App Store or Google
+      // Play plan the member is still paying for.
+      const storePlan =
+        chosen && polarSnapshotPays(known[chosen])
+          ? null
+          : await payingStorePlan(userId, session);
+      const plan = storePlan
+        ? storePlan
+        : chosen
+          ? polarPlanFields(chosen, known[chosen])
+          : polarPlanFields(subscriptionId, incoming);
       await Subscription.findOneAndUpdate(
         {user_id: userId},
         {
           $setOnInsert: {user_id: userId},
           $set: {
             has_used_trial: true,
-            payment_provider: 'polar',
             ...(typeof data.currency === 'string'
               ? {currency: data.currency.toUpperCase()}
               : {}),
-            ...(tier ? {tier} : {}),
-            ...(interval ? {billing_interval: interval} : {}),
-            status,
-            cancel_at_period_end: data.cancel_at_period_end === true,
-            ended_at: endedAt,
-            ...(hasValidProviderModifiedAt && {
-              provider_modified_at: providerModifiedAt,
-            }),
-            cancelled_at: data.canceled_at
-              ? new Date(String(data.canceled_at))
-              : null,
-            current_period_start: data.current_period_start
-              ? new Date(String(data.current_period_start))
-              : null,
-            current_period_end: data.current_period_end
-              ? new Date(String(data.current_period_end))
-              : null,
-            trial_ends_at: data.trial_end
-              ? new Date(String(data.trial_end))
-              : null,
-            provider_customer_id:
-              (typeof data.customer_id === 'string' && data.customer_id) ||
-              null,
-            provider_subscription_id:
-              (typeof data.id === 'string' && data.id) ||
-              (typeof data.subscription_id === 'string' &&
-                data.subscription_id) ||
-              null,
+            ...plan,
+            polar_subscriptions: known,
           },
         },
         {upsert: true, new: true, session},
