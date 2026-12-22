@@ -5,6 +5,7 @@ import Activity from '../../module/database/model/activities';
 import AiMetric from '../../module/database/model/ai-metric';
 import AuthCode from '../../module/database/model/auth-code';
 import AuthSession from '../../module/database/model/auth-session';
+import LoginEvent from '../../module/database/model/login-event';
 import Beneficiary from '../../module/database/model/beneficiary';
 import BillingWebhookEvent from '../../module/database/model/billing-webhook-event';
 import IapChainAlias from '../../module/database/model/iap-chain-alias';
@@ -385,6 +386,7 @@ async function deleteDomainRecords(command: IPurgeCommand): Promise<void> {
     {model: AiMetric, filter: {user: userId}},
     ...(email ? [{model: AuthCode, filter: {email}}] : []),
     {model: AuthSession, filter: {user_id: userId}},
+    {model: LoginEvent, filter: {user_id: userId}},
     {
       model: Beneficiary,
       filter: {$or: [{user: userId}, {benefactor: userId}]},

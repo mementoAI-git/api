@@ -15,8 +15,12 @@ import {
 } from '../../../utils/staging-access';
 import {assertActiveSecurityState} from './security-state';
 import AuthSession from '../../database/model/auth-session';
+import LoginEvent from '../../database/model/login-event';
+import logger from '../../../utils/logger';
 import User, {type IUser} from '../../database/model/user';
 
+export const ACCOUNT_SUSPENDED_MESSAGE =
+  'Your account has been suspended. Contact support@mymemento.io for help.';
 const DEFAULT_ACCESS_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_REFRESH_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 
@@ -57,6 +61,7 @@ export async function createSession(
   if (!isStagingAccountAllowed(user.email)) {
     throw new ForbiddenException(STAGING_ACCESS_DENIED_MESSAGE);
   }
+  if (user.disabled) throw new ForbiddenException(ACCOUNT_SUSPENDED_MESSAGE);
   const sessionId = randomUUID();
   const sessionVersion = user.session_version || 0;
   const tokens = createTokenPair(
@@ -76,6 +81,16 @@ export async function createSession(
     expires_at: new Date(tokens.refresh_expires_at),
     revoked_at: null,
   });
+  try {
+    await LoginEvent.create({
+      user_id: user.id,
+      session_id: sessionId,
+      client: context.client,
+    });
+  } catch (error) {
+    // Counting sign-ins must never stop one.
+    logger.warn({err: error}, 'Could not record sign-in');
+  }
 
   return sessionPayload(user, tokens);
 }

@@ -10,6 +10,7 @@ import StaffAccount from '../../src/module/database/model/staff-account';
 import {createUserFixture} from '../helpers/factories';
 import Subscription from '../../src/module/database/model/subscription';
 import Usage from '../../src/module/database/model/usage';
+import LoginEvent from '../../src/module/database/model/login-event';
 import {FeatureDefinition} from '../../src/module/database/model/feature-flag';
 async function main() {
   process.env.STAFF_ORIGIN = 'http://localhost:5174';
@@ -26,6 +27,7 @@ async function main() {
       'flags:read',
       'flags:write',
       'accounts:read',
+      'accounts:write',
       'operations:read',
     ],
   });
@@ -56,6 +58,41 @@ async function main() {
     last_name: 'Morgan',
     onboarding_status: 'completed',
   });
+  // A few sample people with sign-ins and every account state.
+  const now = Date.now();
+  const day = 86400000;
+  const people = [
+    ['Jordan', 'Lee', {}],
+    ['Sam', 'Okafor', {}],
+    ['Priya', 'Shah', {disabled: true}],
+    [
+      'Chris',
+      'Diaz',
+      {
+        deleted: true,
+        purge_status: 'purge_pending',
+        deletion_requested_at: new Date(now - 3 * day),
+        deletion_scheduled_for: new Date(now + 11 * day),
+      },
+    ],
+    ['Old', 'Account', {deleted: true, purge_status: 'purged'}],
+  ] as const;
+  for (const [index, [first, last, extra]] of people.entries()) {
+    const person = await createUserFixture({
+      email: `${first.toLowerCase()}@example.com`,
+      first_name: first,
+      last_name: last,
+      onboarding_status: 'completed',
+      last_seen: new Date(now - index * 2 * day).toISOString().slice(0, 10),
+      ...extra,
+    });
+    await LoginEvent.create(
+      Array.from({length: 6 - index}, (_, n) => ({
+        user_id: person.id,
+        created_at: new Date(now - (index + n) * day),
+      })),
+    );
+  }
   await Subscription.create({
     user_id: String(customer._id),
     tier: 'pro',

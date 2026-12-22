@@ -5,6 +5,7 @@ export const STAFF_PERMISSIONS = [
   'flags:write',
   'operations:read',
   'accounts:read',
+  'accounts:write',
 ] as const;
 export type StaffPermission = (typeof STAFF_PERMISSIONS)[number];
 const schema = new Schema(

@@ -29,6 +29,19 @@ router.get(
   operations.accounts,
 );
 router.get(
+  '/accounts/summary',
+  requireStaff('accounts:read'),
+  operations.accountsSummary,
+);
+router.post(
+  '/accounts/:id/:action',
+  requireStaff('accounts:write'),
+  valid.validateAccountId,
+  valid.validateAccountAction,
+  valid.validate(valid.accountActionSchema),
+  operations.accountAction,
+);
+router.get(
   '/accounts/:id',
   requireStaff('accounts:read'),
   valid.validateAccountId,
