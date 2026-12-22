@@ -28,6 +28,11 @@ export interface ITranscriptionData {
   segments: ITranscriptionSegment[];
   // When someone was audible in a recorded voice call; the rest is silence.
   speech?: ISpeechSpan[];
+  // Voice calls: "live" is the transcript made during the call, "scribe" the
+  // one made afterwards from the recording.
+  source?: 'live' | 'scribe';
+  // The live transcript, kept when a recording transcript replaced it.
+  live_segments?: ITranscriptionSegment[];
 }
 
 export type FileStorageProvider = 's3' | 'gcs' | 'cloudinary';
@@ -88,6 +93,8 @@ const transcriptionDataSchema = new Schema(
       ],
       default: undefined,
     },
+    source: {type: String, enum: ['live', 'scribe']},
+    live_segments: {type: [transcriptionSegmentSchema], default: undefined},
   },
   {_id: false},
 );

@@ -15,6 +15,7 @@ import {
   ServiceUnavailableException,
 } from '../../../../utils/service-error';
 import {generateVoiceJson} from './text-generator';
+import {retranscribeCallRecording} from './call-retranscribe';
 import {
   cleanVoiceCallTranscript,
   ensureVoiceCallCleaned,
@@ -397,6 +398,20 @@ export async function saveVoiceCallRecording(
     },
     {upsert: true},
   );
+
+  // The live transcript is rough; redo it from the recording in the background.
+  if (fileId && !payload.audio_omitted) {
+    const memoryId = String(memory._id);
+    setImmediate(() => {
+      void retranscribeCallRecording({
+        fileId,
+        memoryId,
+        originalBody: htmlBody,
+      }).catch(error =>
+        console.error('Voice call re-transcription failed', error),
+      );
+    });
+  }
 
   return {
     message: 'Voice call recording saved',
