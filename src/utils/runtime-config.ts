@@ -134,6 +134,19 @@ export function validateRuntimeConfig(env: Environment): RuntimeConfig {
     }
     if (!/^[a-f\d]{64}$/i.test(env.STAFF_TOTP_KEY || ''))
       throw new Error('STAFF_TOTP_KEY must be 64 hexadecimal characters');
+    if (Boolean(env.STAFF_ACCESS_TEAM_DOMAIN) !== Boolean(env.STAFF_ACCESS_AUD))
+      throw new Error(
+        'STAFF_ACCESS_TEAM_DOMAIN and STAFF_ACCESS_AUD must be set together',
+      );
+    if (
+      env.STAFF_ACCESS_TEAM_DOMAIN &&
+      !/^[a-z0-9-]+\.cloudflareaccess\.com$/.test(env.STAFF_ACCESS_TEAM_DOMAIN)
+    )
+      throw new Error(
+        'STAFF_ACCESS_TEAM_DOMAIN must be a <team>.cloudflareaccess.com host',
+      );
+    if (env.STAFF_PROXY_SECRET && env.STAFF_PROXY_SECRET.length < 32)
+      throw new Error('STAFF_PROXY_SECRET must be at least 32 characters');
   }
 
   return {

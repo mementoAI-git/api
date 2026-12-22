@@ -28,6 +28,8 @@ const email = 'operator@example.com';
 const password = 'a long test-only staff password';
 const secret = 'JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP';
 const code = () => speakeasy.totp({secret, encoding: 'base32'});
+const wrongCode = () =>
+  String((Number(code()) + 500000) % 1000000).padStart(6, '0');
 function app() {
   const server = express();
   server.use(express.json());
@@ -85,6 +87,23 @@ describe('staff access boundary', () => {
     ).toBe(400);
     expect((await request(server).get('/staff/accounts')).status).toBe(401);
   });
+  it('signs in with email and code alone, ignoring an old password field', async () => {
+    await account();
+    const response = await request(app())
+      .post('/staff/login')
+      .set('Origin', origin)
+      .send({email, code: code()});
+    expect(response.status).toBe(200);
+    await StaffAccount.updateOne({email}, {$set: {last_totp_step: -1}});
+    expect(
+      (
+        await request(app())
+          .post('/staff/login')
+          .set('Origin', origin)
+          .send({email, password: 'anything', code: code()})
+      ).status,
+    ).toBe(200);
+  });
   it('requires MFA and issues an isolated HttpOnly session without exposing credentials', async () => {
     await account();
     const server = app();
@@ -93,7 +112,7 @@ describe('staff access boundary', () => {
         await request(server)
           .post('/staff/login')
           .set('Origin', origin)
-          .send({email, password})
+          .send({email})
       ).status,
     ).toBe(400);
     const result = await login(server);
@@ -312,7 +331,7 @@ describe('staff access boundary', () => {
           await request(server)
             .post('/staff/login')
             .set('Origin', origin)
-            .send({email, password: 'wrong password', code: code()})
+            .send({email, code: wrongCode()})
         ).status,
       ).toBe(401);
     }

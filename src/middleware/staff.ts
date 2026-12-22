@@ -1,3 +1,4 @@
+import {createHash, timingSafeEqual} from 'crypto';
 import type {NextFunction, Request, Response} from 'express';
 import StaffAccount, {
   type StaffPermission,
@@ -31,9 +32,23 @@ export function staffToken(req: Request) {
   const token = values[0].slice(STAFF_COOKIE.length + 1);
   return /^[a-f\d]{64}$/.test(token) ? token : '';
 }
+export const STAFF_PROXY_HEADER = 'x-staff-proxy-secret';
+function sameSecret(given: string, expected: string) {
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  return timingSafeEqual(digest(given), digest(expected));
+}
 export function staffBoundary(req: Request, res: Response, next: NextFunction) {
   res.setHeader('Cache-Control', 'no-store');
   try {
+    // With a proxy secret set, /staff answers only through the console's
+    // Worker, which sits behind Cloudflare Access.
+    const proxySecret = staffConfig().proxySecret;
+    if (
+      proxySecret &&
+      !sameSecret(req.get(STAFF_PROXY_HEADER) || '', proxySecret)
+    ) {
+      throw new ForbiddenException('Staff requests must come from the console');
+    }
     const origin = staffConfig().origin;
     if (
       !origin ||

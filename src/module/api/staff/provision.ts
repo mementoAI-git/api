@@ -14,7 +14,7 @@ import {encryptTotp} from './crypto';
 
 const inputSchema = z
   .object({
-    operation: z.enum(['create', 'reset', 'disable']),
+    operation: z.enum(['create', 'reset', 'disable', 'add-access-email']),
     email: z.string().trim().toLowerCase().email().max(254),
     password: z
       .string()
@@ -30,6 +30,7 @@ const inputSchema = z
       .regex(/^\d{6}$/)
       .optional(),
     permissions: z.array(z.enum(STAFF_PERMISSIONS)).optional(),
+    accessEmail: z.string().trim().toLowerCase().email().max(254).optional(),
   })
   .strict();
 
@@ -39,6 +40,21 @@ export async function provisionStaff(input: unknown) {
   if (!parsed.success)
     throw new BadRequestException('Invalid staff provisioning input');
   const data = parsed.data;
+  if (data.operation === 'add-access-email') {
+    if (!data.accessEmail)
+      throw new BadRequestException('accessEmail is required');
+    const staff = await StaffAccount.findOneAndUpdate(
+      {email: data.email},
+      {$addToSet: {access_emails: data.accessEmail}},
+    );
+    if (!staff) throw new NotFoundException('Staff account not found');
+    await StaffAudit.create({
+      staff_id: staff.id,
+      action: 'access_email_added',
+      actor: 'operator-cli',
+    });
+    return;
+  }
   if (data.operation === 'disable') {
     const staff = await StaffAccount.findOneAndUpdate(
       {email: data.email},

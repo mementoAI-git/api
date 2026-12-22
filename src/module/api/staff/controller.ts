@@ -6,27 +6,46 @@ import {
   staffToken,
   type StaffRequest,
 } from '../../../middleware/staff';
-import {loginStaff, logoutStaff, SESSION_TTL} from './service';
+import {
+  loginStaff,
+  loginWithAccessEmail,
+  logoutStaff,
+  SESSION_TTL,
+} from './service';
+import {verifyAccessEmail} from './cloudflare-access';
 
+type SignedIn = Awaited<ReturnType<typeof loginStaff>>;
+function signIn(res: Response, result: SignedIn) {
+  res.cookie(STAFF_COOKIE, result.token, {
+    ...staffCookieOptions(),
+    maxAge: SESSION_TTL,
+  });
+  return responsHandler(res, 200, 'Signed in', {
+    ...result.staff,
+    expiresAt: result.expiresAt,
+  });
+}
 export async function login(
   req: StaffRequest,
   res: Response,
   next: NextFunction,
 ) {
   try {
-    const result = await loginStaff(
-      req.body.email,
-      req.body.password,
-      req.body.code,
+    return signIn(res, await loginStaff(req.body.email, req.body.code));
+  } catch (error) {
+    next(error);
+  }
+}
+export async function loginWithCloudflare(
+  req: StaffRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const email = await verifyAccessEmail(
+      req.get('cf-access-jwt-assertion') || '',
     );
-    res.cookie(STAFF_COOKIE, result.token, {
-      ...staffCookieOptions(),
-      maxAge: SESSION_TTL,
-    });
-    return responsHandler(res, 200, 'Signed in', {
-      ...result.staff,
-      expiresAt: result.expiresAt,
-    });
+    return signIn(res, await loginWithAccessEmail(email));
   } catch (error) {
     next(error);
   }

@@ -430,6 +430,9 @@ jobs:
         env:
           STAFF_ORIGIN: ${{ secrets.STAFF_ORIGIN_PROD }}
           STAFF_TOTP_KEY: ${{ secrets.STAFF_TOTP_KEY_PROD }}
+          STAFF_ACCESS_TEAM_DOMAIN: ${{ secrets.STAFF_ACCESS_TEAM_DOMAIN }}
+          STAFF_ACCESS_AUD: ${{ secrets.STAFF_ACCESS_AUD_PROD }}
+          STAFF_PROXY_SECRET: ${{ secrets.STAFF_PROXY_SECRET_PROD }}
         run: |
           set -euo pipefail
 
@@ -445,6 +448,17 @@ jobs:
           fi
           if ! [[ "$STAFF_TOTP_KEY" =~ ^[a-f0-9]{64}$ ]]; then
             echo "::error::STAFF_TOTP_KEY must be 64 hexadecimal characters"
+            exit 1
+          fi
+          # Optional: Cloudflare sign-in and the console-only proxy check.
+          if [ -n "$STAFF_ACCESS_TEAM_DOMAIN$STAFF_ACCESS_AUD" ] && ! { \
+            [[ "$STAFF_ACCESS_TEAM_DOMAIN" =~ ^[a-z0-9-]+\.cloudflareaccess\.com$ ]] && \
+            [[ "$STAFF_ACCESS_AUD" =~ ^[a-f0-9]{64}$ ]]; }; then
+            echo "::error::STAFF_ACCESS_TEAM_DOMAIN and STAFF_ACCESS_AUD_PROD must both be set and valid"
+            exit 1
+          fi
+          if [ -n "$STAFF_PROXY_SECRET" ] && ! [[ "$STAFF_PROXY_SECRET" =~ ^[a-f0-9]{64}$ ]]; then
+            echo "::error::STAFF_PROXY_SECRET_PROD must be 64 hexadecimal characters"
             exit 1
           fi
 
@@ -465,11 +479,14 @@ jobs:
           fi
           TMP="\$(mktemp "\$ENV_FILE.XXXXXX")"
           trap 'rm -f "\$TMP"' EXIT
-          grep -v -E '^(export )?STAFF_(ORIGIN|TOTP_KEY)=' \
+          grep -v -E '^(export )?STAFF_(ORIGIN|TOTP_KEY|ACCESS_TEAM_DOMAIN|ACCESS_AUD|PROXY_SECRET)=' \
             "\$ENV_FILE" > "\$TMP" || true
           {
             echo 'STAFF_ORIGIN=$STAFF_ORIGIN'
             echo 'STAFF_TOTP_KEY=$STAFF_TOTP_KEY'
+            [ -z '$STAFF_ACCESS_AUD' ] || echo 'STAFF_ACCESS_TEAM_DOMAIN=$STAFF_ACCESS_TEAM_DOMAIN'
+            [ -z '$STAFF_ACCESS_AUD' ] || echo 'STAFF_ACCESS_AUD=$STAFF_ACCESS_AUD'
+            [ -z '$STAFF_PROXY_SECRET' ] || echo 'STAFF_PROXY_SECRET=$STAFF_PROXY_SECRET'
           } >> "\$TMP"
           if cmp -s "\$TMP" "\$ENV_FILE"; then
             echo "Staff console settings are already current."

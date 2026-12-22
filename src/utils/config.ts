@@ -363,6 +363,11 @@ export const MEMORY_RETRIEVAL: 'inhouse' | 'supermemory' =
 export const staffConfig = () => ({
   origin: process.env.STAFF_ORIGIN || '',
   totpKey: process.env.STAFF_TOTP_KEY || '',
+  // Cloudflare Access in front of the console: team domain and app audience.
+  accessTeamDomain: process.env.STAFF_ACCESS_TEAM_DOMAIN || '',
+  accessAud: process.env.STAFF_ACCESS_AUD || '',
+  // Shared with the console's Worker, so /staff only answers through it.
+  proxySecret: process.env.STAFF_PROXY_SECRET || '',
   secureCookies: process.env.NODE_ENV === 'production',
 });
 
