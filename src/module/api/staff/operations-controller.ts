@@ -1,6 +1,8 @@
 import type {Request, Response, NextFunction} from 'express';
 import {responsHandler} from '../../../utils/helpers';
 import * as service from './operations-service';
+import {runAccountAction, type AccountAction} from './account-actions';
+import type {StaffRequest} from '../../../middleware/staff';
 export async function accounts(
   req: Request,
   res: Response,
@@ -14,6 +16,7 @@ export async function accounts(
       await service.listAccounts(
         String(req.query.search || ''),
         Number(req.query.page || 1),
+        req.query.status as service.AccountStatus | undefined,
       ),
     );
   } catch (error) {
@@ -63,6 +66,44 @@ export async function metrics(
       200,
       'Operational signals',
       await collectOperationalSignals(),
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function accountsSummary(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return responsHandler(
+      res,
+      200,
+      'Accounts summary',
+      await service.accountsSummary(),
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+export async function accountAction(
+  req: StaffRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return responsHandler(
+      res,
+      200,
+      'Done',
+      await runAccountAction(
+        req.staff!,
+        String(req.params.id),
+        req.params.action as AccountAction,
+        req.body?.reason,
+      ),
     );
   } catch (error) {
     next(error);

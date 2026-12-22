@@ -433,4 +433,45 @@ export const MIGRATIONS: readonly DatabaseMigration[] = [
       }
     },
   },
+  {
+    id: '202612220001_login_events_from_sessions',
+    up: async db => {
+      // Sign-ins were not recorded before; the sessions still stored (up to
+      // 30 days) are the best record of recent ones. Safe to run again.
+      const events = db.collection('login_events');
+      await events.createIndex(
+        {session_id: 1},
+        {
+          name: 'session_id_1',
+          unique: true,
+          partialFilterExpression: {session_id: {$type: 'string'}},
+        },
+      );
+      await events.createIndex({user_id: 1, created_at: -1});
+      await events.createIndex(
+        {created_at: 1},
+        {expireAfterSeconds: 400 * 24 * 3600},
+      );
+      const sessions = db
+        .collection('auth_sessions')
+        .find(
+          {created_at: {$type: 'date'}},
+          {projection: {session_id: 1, user_id: 1, client: 1, created_at: 1}},
+        );
+      for await (const session of sessions) {
+        await events.updateOne(
+          {session_id: session.session_id},
+          {
+            $setOnInsert: {
+              user_id: session.user_id,
+              session_id: session.session_id,
+              client: session.client,
+              created_at: session.created_at,
+            },
+          },
+          {upsert: true},
+        );
+      }
+    },
+  },
 ];
