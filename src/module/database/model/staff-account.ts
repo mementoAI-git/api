@@ -10,6 +10,8 @@ export type StaffPermission = (typeof STAFF_PERMISSIONS)[number];
 const schema = new Schema(
   {
     email: {type: String, required: true, unique: true},
+    // Other addresses the owner may use to pass Cloudflare Access.
+    access_emails: {type: [{type: String, lowercase: true}], default: []},
     password_hash: {type: String, required: true, select: false},
     totp_encrypted: {type: String, required: true, select: false},
     last_totp_step: {type: Number, default: -1, select: false},

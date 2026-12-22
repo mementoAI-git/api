@@ -13,6 +13,11 @@ router.post(
   valid.validate(valid.loginSchema),
   auth.login,
 );
+router.post(
+  '/login/cloudflare',
+  rateLimiter(15, 60, 'staff-login-cloudflare:'),
+  auth.loginWithCloudflare,
+);
 router.get('/session', requireStaff(), auth.session);
 router.post('/logout', requireStaff(), auth.logout);
 router.get('/metrics', requireStaff('operations:read'), operations.metrics);
