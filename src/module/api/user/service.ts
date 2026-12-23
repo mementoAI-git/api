@@ -3,6 +3,7 @@ import {
   queueSocialAccountDiscovery,
 } from '../../../services/queues/insights';
 import {parseSocialAccountUpdate} from '../../../utils/social-accounts';
+import {parseProfileLinks} from '../../../utils/profile-links';
 import {BACKEND_URL} from '../../../utils/config';
 import {
   convertBannerImage,
@@ -745,6 +746,12 @@ export async function updateContext(payload: IUpdateContext, user_id: string) {
       updateDoc[`social_accounts.${platform}`] =
         url === null ? null : {url, source: 'user', confirmed_at: new Date()};
     }
+  }
+
+  if (payload.profile_links !== undefined) {
+    const links = parseProfileLinks(payload.profile_links);
+    if (links === null) throw new BadRequestException('Invalid profile links');
+    updateDoc.profile_links = links;
   }
 
   // Set last_array_update when arrays are modified

@@ -1,5 +1,6 @@
 import {model, Schema} from 'mongoose';
 import {SocialAccounts, SOCIAL_PLATFORMS} from '../../../utils/social-accounts';
+import type {ProfileLink} from '../../../utils/profile-links';
 
 export interface IPersona {
   _id?: string;
@@ -12,6 +13,7 @@ export interface IPersona {
   self_description?: string;
   social_accounts?: SocialAccounts;
   social_accounts_discovered_at?: Date;
+  profile_links?: ProfileLink[];
   current_priority?: string[];
   join_reasons?: string[];
   motivation?: string;
@@ -74,6 +76,10 @@ const persona = new Schema<IPersona>(
     self_description: String,
     social_accounts: {type: socialAccounts, default: undefined},
     social_accounts_discovered_at: Date,
+    profile_links: {
+      type: [new Schema({label: String, url: String}, {_id: false})],
+      default: undefined,
+    },
     current_priority: [String],
     join_reasons: [String],
     motivation: String,
