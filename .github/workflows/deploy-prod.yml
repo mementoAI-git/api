@@ -585,11 +585,10 @@ jobs:
 
       # ────────────────────────────────────────────────────────
       # Mail settings: GitHub secrets -> server .env.
-      # Logs in to Zoho as the mailbox (MAIL_USER, an app password
-      # when 2FA is on) and sends as MAIL_FROM_ADDRESS, an alias of
-      # that mailbox. Values travel in the stdin script, never on a
-      # command line. Port 587 (STARTTLS) because the server's
-      # provider blocks outbound 465.
+      # Sends through Resend SMTP: MAIL_USER is "resend", MAIL_PASSWORD
+      # the Resend API key, MAIL_FROM_ADDRESS a verified sender. Values
+      # travel in the stdin script, never on a command line. Port 587
+      # (STARTTLS) because the server's provider blocks outbound 465.
       # ────────────────────────────────────────────────────────
       - name: Sync mail settings
         shell: bash
@@ -613,16 +612,16 @@ jobs:
             exit 1
           fi
           EMAIL_RE='^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]+$'
-          if ! [[ "$MAIL_USER" =~ $EMAIL_RE ]]; then
-            echo "::error::MAIL_USER must be an email address"
+          if ! [[ "$MAIL_USER" =~ ^[A-Za-z0-9._%+@-]+$ ]]; then
+            echo "::error::MAIL_USER must be a user name or email address"
             exit 1
           fi
           if ! [[ "$MAIL_FROM_ADDRESS" =~ $EMAIL_RE ]]; then
             echo "::error::MAIL_FROM_ADDRESS must be an email address"
             exit 1
           fi
-          if ! [[ "$MAIL_PASSWORD" =~ ^[A-Za-z0-9]+$ ]]; then
-            echo "::error::MAIL_PASSWORD must be a Zoho app password (letters and digits only)"
+          if ! [[ "$MAIL_PASSWORD" =~ ^[A-Za-z0-9_]+$ ]]; then
+            echo "::error::MAIL_PASSWORD must be letters, digits and underscores only"
             exit 1
           fi
 
