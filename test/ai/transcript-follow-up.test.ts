@@ -137,4 +137,35 @@ describe('transcript follow-up', () => {
     await retimeStoredTranscript(file.id);
     expect(mocks.fluid).not.toHaveBeenCalled();
   });
+
+  it('gives a text-only transcript timed lines', async () => {
+    const owner = await createUserFixture();
+    const file = await recording(owner.id, []);
+    mocks.fluid.mockResolvedValue([
+      ...timed(2, 'We went to the lake.'),
+      ...timed(9, 'It was cold.'),
+    ]);
+
+    await retimeStoredTranscript(file.id);
+
+    const saved = (await File.findById(file.id).lean())!.transcription!;
+    expect(saved.segments?.map(s => [s.start, s.text])).toEqual([
+      [2, 'We went to the lake. It was cold.'],
+    ]);
+    expect(saved.timing).toBe('fluid');
+  });
+
+  it('remembers when the words did not match, so it is not retried', async () => {
+    const owner = await createUserFixture();
+    const file = await recording(owner.id, []);
+    mocks.fluid.mockResolvedValue(timed(0, 'nothing alike at all'));
+
+    await retimeStoredTranscript(file.id);
+    await retimeStoredTranscript(file.id);
+
+    const saved = (await File.findById(file.id).lean())!.transcription!;
+    expect(saved.timing).toBe('unmatched');
+    expect(saved.segments ?? []).toEqual([]);
+    expect(mocks.fluid).toHaveBeenCalledTimes(1);
+  });
 });

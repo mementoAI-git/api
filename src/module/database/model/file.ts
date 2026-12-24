@@ -34,8 +34,9 @@ export interface ITranscriptionData {
   source?: 'live' | 'scribe' | 'fluid';
   // The live transcript, kept when a recording transcript replaced it.
   live_segments?: ITranscriptionSegment[];
-  // "fluid" once the segments were re-timed from the speech server's words.
-  timing?: 'fluid';
+  // "fluid" once the segments were re-timed from the speech server's words;
+  // "unmatched" when that was tried and the words didn't match well enough.
+  timing?: 'fluid' | 'unmatched';
 }
 
 export type FileStorageProvider = 's3' | 'gcs' | 'cloudinary';
@@ -98,7 +99,7 @@ const transcriptionDataSchema = new Schema(
     },
     source: {type: String, enum: ['live', 'scribe', 'fluid']},
     live_segments: {type: [transcriptionSegmentSchema], default: undefined},
-    timing: {type: String, enum: ['fluid']},
+    timing: {type: String, enum: ['fluid', 'unmatched']},
   },
   {_id: false},
 );

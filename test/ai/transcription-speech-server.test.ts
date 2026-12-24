@@ -148,4 +148,56 @@ describe('transcribeAudio with the speech server', () => {
     expect(mocks.retime).toHaveBeenCalledWith(file.id);
     expect(mocks.refresh).toHaveBeenCalled();
   });
+
+  it('does not keep an empty transcript, so the next view tries again', async () => {
+    const owner = await createUserFixture();
+    const file = await storedRecording(owner.id);
+    await File.updateOne(
+      {_id: file.id},
+      {transcription: {full_text: '', segments: []}},
+    );
+    mocks.router.mockResolvedValue({
+      data: {full_text: '', segments: []},
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      usedFallback: false,
+    });
+
+    await transcribeAudio({kind: 'stored', fileId: file.id}, owner.id);
+    await settle();
+
+    expect(mocks.router).toHaveBeenCalledTimes(1);
+    expect(mocks.refresh).not.toHaveBeenCalled();
+    mocks.router.mockResolvedValue({
+      data: {full_text: 'Hi.', segments: [{start: 0, end: 1, text: 'Hi.'}]},
+      provider: 'gemini',
+      model: 'gemini-3.5-flash-lite',
+      usedFallback: false,
+    });
+    const second = await transcribeAudio(
+      {kind: 'stored', fileId: file.id},
+      owner.id,
+    );
+    expect(second.data).toMatchObject({full_text: 'Hi.'});
+    expect(mocks.router).toHaveBeenCalledTimes(2);
+  });
+
+  it('times a saved text-only transcript in the background', async () => {
+    const owner = await createUserFixture();
+    const file = await storedRecording(owner.id);
+    await File.updateOne(
+      {_id: file.id},
+      {transcription: {full_text: 'We went to the lake.'}},
+    );
+
+    const result = await transcribeAudio(
+      {kind: 'stored', fileId: file.id},
+      owner.id,
+    );
+    await settle();
+
+    expect(result.data).toMatchObject({full_text: 'We went to the lake.'});
+    expect(mocks.router).not.toHaveBeenCalled();
+    expect(mocks.retime).toHaveBeenCalledWith(file.id);
+  });
 });

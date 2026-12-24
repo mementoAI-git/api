@@ -83,6 +83,7 @@ import {
   tidyDictation,
 } from '../../../services/asr/dictation-cleanup';
 import {isFluidSpeechConfigured} from '../../../services/asr/fluid-speech';
+import {hasTranscriptText} from '../../../services/asr/transcript-text';
 import {transcribeWithFluidFallback} from '../../../services/asr/fluid-fallback';
 import {
   readStoredAudio,
@@ -938,7 +939,21 @@ export async function transcribeAudio(
     throw new NotFoundException('Invalid file type ');
   }
 
-  if (file && !isEmpty(file.transcription)) {
+  // An empty transcript is never kept, so a recording that came back empty
+  // once (an engine hiccup) is transcribed again next time.
+  if (file && hasTranscriptText(file.transcription)) {
+    // Saved as text only: give it timed lines in the background.
+    if (!file.transcription?.segments?.length && !file.transcription?.timing) {
+      const fileId = String(file._id);
+      setImmediate(() => {
+        retimeStoredTranscript(fileId).catch(error =>
+          logger.warn(
+            {err: error, fileId},
+            'Recording transcript timing failed',
+          ),
+        );
+      });
+    }
     return {message: 'Transcription successful', data: file.transcription};
   }
 
@@ -1072,7 +1087,12 @@ export async function transcribeAudio(
     })();
   }
 
-  if (file) {
+  if (file && !hasTranscriptText(result.data)) {
+    logger.warn(
+      {fileId: String(file._id), provider: result.provider},
+      'Recording transcript came back empty; not saving it',
+    );
+  } else if (file) {
     await file.updateOne({transcription: result.data});
     const fileId = String(file._id);
     setImmediate(() => {

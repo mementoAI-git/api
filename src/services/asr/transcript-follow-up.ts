@@ -10,6 +10,7 @@ import {
   transcribeWithFluidSpeech,
 } from './fluid-speech';
 import {retimeSegments} from './fluid-timing';
+import {untimedSentences} from './transcript-text';
 
 /** A stored recording's bytes, straight from storage. */
 export async function readStoredAudio(
@@ -72,10 +73,13 @@ export async function retimeStoredTranscript(fileId: string): Promise<void> {
   if (!isFluidSpeechConfigured()) return;
   const file = await File.findById(fileId).lean();
   const transcription = file?.transcription;
-  const segments = transcription?.segments ?? [];
+  // A transcript with text but no lines gets its lines here, timed from
+  // the recording, so the player can show and follow it.
+  const segments = transcription?.segments?.length
+    ? transcription.segments
+    : untimedSentences(transcription?.full_text ?? '');
   if (!file || file.deleted || !segments.length) return;
-  if (transcription?.timing === 'fluid' || transcription?.source === 'fluid')
-    return;
+  if (transcription?.timing || transcription?.source === 'fluid') return;
   if (segments.some(segment => segment.speaker)) return;
 
   const heard = await transcribeWithFluidSpeech(
@@ -87,6 +91,10 @@ export async function retimeStoredTranscript(fileId: string): Promise<void> {
     logger.info(
       {fileId},
       'Kept the recording transcript timing: too few words matched',
+    );
+    await File.updateOne(
+      {_id: fileId, 'transcription.full_text': transcription?.full_text},
+      {$set: {'transcription.timing': 'unmatched'}},
     );
     return;
   }
