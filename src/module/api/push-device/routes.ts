@@ -5,6 +5,7 @@ import * as valid from './validator';
 
 const router: IRouter = Router();
 router.use(gaurd);
+router.get('/web-key', ctrl.getWebKey);
 router.put('/:installationId', valid.registerPushDevice, ctrl.register);
 router.delete('/:installationId', valid.disablePushDevice, ctrl.disable);
 

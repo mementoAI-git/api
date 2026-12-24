@@ -15,6 +15,7 @@ import {
   initializeBillingUsageReconciliation,
   initializeStoreNotificationDispatcher,
   initializeArchiveExportDispatcher,
+  initializeDailyReminderSweep,
 } from './system';
 import logger from '../../utils/logger';
 import {BULL_BOARD_ENABLED} from '../../utils/config';
@@ -43,6 +44,7 @@ export async function initializeScheduler() {
     ['billing usage reconciliation', initializeBillingUsageReconciliation],
     ['store notification dispatcher', initializeStoreNotificationDispatcher],
     ['archive export dispatcher', initializeArchiveExportDispatcher],
+    ['daily reminder sweep', initializeDailyReminderSweep],
     ['persona summarization', initializePersonaSummarization],
     ['conversation summary', initializeConversationSummary],
   ] as const;

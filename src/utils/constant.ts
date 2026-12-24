@@ -112,6 +112,7 @@ export const queueNames = {
       processStoreNotification: 'process-store-notification',
       archiveExport: 'archive-export',
       dispatchArchiveExports: 'dispatch-archive-exports',
+      dailyReminderSweep: 'daily-reminder-sweep',
     },
   },
 };

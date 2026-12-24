@@ -29,6 +29,7 @@ import {
   pruneOrphans,
   runEmbeddingSweep,
 } from '../../services/embeddings/indexer';
+import {runDailyReminderSweep} from './daily-reminder';
 
 /** Sweep for memories stuck at enrichment_status:'pending' for > 15 minutes.
  *  - If the quick-capture queue is available: re-enqueue for proper AI enrichment.
@@ -192,6 +193,9 @@ export default function startSystemWorker(connection: RedisConnection) {
         compareStrings(job.name, queueNames.system.jobs.dispatchArchiveExports)
       ) {
         await dispatchPendingArchiveExports();
+      }
+      if (compareStrings(job.name, queueNames.system.jobs.dailyReminderSweep)) {
+        await runDailyReminderSweep();
       }
     },
     {

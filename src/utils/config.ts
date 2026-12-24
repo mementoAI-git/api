@@ -377,3 +377,9 @@ export const staffConfig = () => ({
 
 export const GEMINI_TTS_MODEL_VERSION =
   process.env.GEMINI_TTS_MODEL_VERSION || 'gemini-3.8-flash-tts';
+
+// Web Push (VAPID)
+export const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || null;
+export const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || null;
+export const VAPID_SUBJECT =
+  process.env.VAPID_SUBJECT || 'mailto:noreply@mymemento.io';

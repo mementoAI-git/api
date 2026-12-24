@@ -18,6 +18,7 @@ import memoryRoutes from './memory/routes';
 import personaRoutes from './persona/routes';
 import peopleRoutes from './people/routes';
 import promptRoutes from './prompt/routes';
+import notificationPreferencesRoutes from './notification-preferences/routes';
 import pushDeviceRoutes from './push-device/routes';
 import sentryTunnelRoutes from './sentry_tunnel/routes';
 import userRoutes from './user/routes';
@@ -47,6 +48,7 @@ const API_ROUTES: ReadonlyArray<{path: string; router: IRouter}> = [
   {path: 'persona', router: personaRoutes},
   {path: 'people', router: peopleRoutes},
   {path: 'prompts', router: promptRoutes},
+  {path: 'notification-preferences', router: notificationPreferencesRoutes},
   {path: 'push-devices', router: pushDeviceRoutes},
   ...(SENTRY_TUNNEL_ENABLED
     ? [{path: 'sentry_tunnel', router: sentryTunnelRoutes}]
