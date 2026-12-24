@@ -92,7 +92,8 @@ export async function sendCapsuleReadyPush(
   await sendPushToUser(userId, {
     title: 'A time capsule is ready',
     body: 'Open Memento to see what was saved for you.',
-    url: '/capsule/view',
+    // The web app has no page for received capsules yet; /capsule/view needs an email token.
+    url: '/overview',
     tag: `capsule-${capsuleId}`,
     data: {type: 'capsule_received', capsule_id: capsuleId},
   });
