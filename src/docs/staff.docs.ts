@@ -72,6 +72,11 @@ export default {
       'Current operational counts; operations:read. Each count is a non-negative integer or null when unavailable; collected_at is ISO 8601.',
     ),
   },
+  '/staff/question-depth': {
+    get: read(
+      'How AI-written reflection questions land at each depth step over the last 30 days; operations:read. daily has steps 1 and 2 with asked and answered; explore has steps 1 to 3 with asked, answered, skipped and not_relevant. Counts only, no question or story text.',
+    ),
+  },
   '/staff/accounts': {
     get: read(
       'Safe account directory; accounts:read. Returns items, total, page, limit (25). Exact email or ObjectId lookup.',

@@ -505,7 +505,8 @@ export async function setCachedAiPrompt(
   dateKey: string,
   generated: ThreadedQuestion,
 ): Promise<void> {
-  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  // Kept past the day it serves so staff can see how each depth step lands.
+  const expiresAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
 
   await DailyAiPromptCache.findOneAndUpdate(
     {

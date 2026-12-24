@@ -101,3 +101,110 @@ describe('staff diagnostic projections', () => {
     expect(accountListSchema.safeParse({limit: 10000}).success).toBe(false);
   });
 });
+
+describe('question depth report', () => {
+  beforeAll(connectTestDatabase);
+  afterEach(clearTestDatabase);
+  afterAll(closeTestDatabase);
+
+  it('counts asked, answered, skipped and not relevant per step', async () => {
+    const {default: Prompt} = await import(
+      '../../src/module/database/model/prompt'
+    );
+    const {default: DailyAiPromptCache} = await import(
+      '../../src/module/database/model/daily-ai-prompt-cache'
+    );
+    const {default: ExploreQuestionState} = await import(
+      '../../src/module/database/model/explore-question-state'
+    );
+    const {questionDepthReport} = await import(
+      '../../src/module/api/staff/question-depth'
+    );
+    const user = await createUserFixture();
+    const userId = String(user._id);
+    const now = new Date();
+    const old = new Date(now.getTime() - 40 * 86_400_000);
+    const explore = (step: number, generated_at = now) => ({
+      stable_id: `personalized:${userId}:test:${Math.random()}`,
+      title: `Question step ${step}?`,
+      type: 'question',
+      category: 'who-i-am',
+      source: 'ai-generated',
+      owner_user: userId,
+      tags: [],
+      generation_context: {
+        version: 'v2',
+        source_ids: [],
+        generated_at,
+        thread: 'EnHealth rename',
+        step,
+      },
+    });
+    const [answered, skipped, ignored, , tooOld] = await Prompt.create([
+      explore(1),
+      explore(2),
+      explore(3),
+      explore(1),
+      explore(1, old),
+    ]);
+    await Memory.create({
+      user: userId,
+      title: 'Answer',
+      body: '<p>Because it is shorter.</p>',
+      prompt: String(answered._id),
+      status: 'published',
+    });
+    await ExploreQuestionState.create([
+      {user: userId, prompt: String(skipped._id), status: 'skipped'},
+      {user: userId, prompt: String(ignored._id), status: 'not-relevant'},
+      {user: userId, prompt: String(tooOld._id), status: 'skipped'},
+    ]);
+    await DailyAiPromptCache.create([
+      {
+        user: userId,
+        date_key: '2026-12-23',
+        prompt_text: 'What made you pick EnHealth?',
+        thread: 'EnHealth rename',
+        step: 1,
+        generated_at: now,
+        expires_at: now,
+      },
+      {
+        user: userId,
+        date_key: '2026-12-24',
+        prompt_text: 'How has the new name gone down?',
+        thread: 'EnHealth rename',
+        step: 2,
+        generated_at: now,
+        expires_at: new Date(now.getTime() + 86_400_000),
+      },
+    ]);
+    // Two stories for the same day's question count as one answer.
+    await Memory.create(
+      [1, 2].map(n => ({
+        user: userId,
+        title: `Daily ${n}`,
+        body: '<p>Shorter and friendlier.</p>',
+        prompt_text: 'What made you pick EnHealth?',
+        prompt_type: 'ai-generated',
+        prompt_thread: 'EnHealth rename',
+        prompt_step: 1,
+        reflection_day_key: '2026-12-23',
+        status: 'published',
+      })),
+    );
+
+    const report = await questionDepthReport(now);
+    expect(report.days).toBe(30);
+    expect(report.explore).toEqual([
+      {step: 1, asked: 2, answered: 1, skipped: 0, not_relevant: 0},
+      {step: 2, asked: 1, answered: 0, skipped: 1, not_relevant: 0},
+      {step: 3, asked: 1, answered: 0, skipped: 0, not_relevant: 1},
+    ]);
+    expect(report.daily).toEqual([
+      {step: 1, asked: 1, answered: 1},
+      {step: 2, asked: 1, answered: 0},
+    ]);
+    expect(JSON.stringify(report)).not.toMatch(/EnHealth|Because/);
+  });
+});

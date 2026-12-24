@@ -23,6 +23,11 @@ router.post('/logout', requireStaff(), auth.logout);
 router.get('/metrics', requireStaff('operations:read'), operations.metrics);
 router.get('/operations', requireStaff('operations:read'), operations.summary);
 router.get(
+  '/question-depth',
+  requireStaff('operations:read'),
+  operations.questionDepth,
+);
+router.get(
   '/accounts',
   requireStaff('accounts:read'),
   valid.validate(valid.accountListSchema, 'query'),
