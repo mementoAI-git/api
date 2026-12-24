@@ -829,7 +829,8 @@ export async function deleteUser(
     requestedAt.getTime() + ACCOUNT_DELETION_GRACE_MS,
   );
   let scheduled = scheduledFor;
-  let notify: {email: string; name: string} | null = null;
+  let notify: {email: string; name: string; joinedAt: Date | null} | null =
+    null;
   const commandId = await withTransaction(async session => {
     const user = await User.findById(user_id).session(session);
     if (!user) throw new NotFoundException('User not found');
@@ -840,6 +841,7 @@ export async function deleteUser(
       notify = {
         email: user.email,
         name: user.first_name || user.nickname || '',
+        joinedAt: user.created_at ? new Date(user.created_at) : null,
       };
     }
     await User.findByIdAndUpdate(
@@ -907,10 +909,20 @@ export async function deleteUser(
   }
 
   if (notify) {
-    const {email, name} = notify;
+    const {email, name, joinedAt} = notify;
     void mail
       .sendAccountDeactivated({email, name, scheduled_for: scheduled})
       .catch(() => logger.warn('Account deactivation email failed'));
+    notifyInBackground('account-deleted-team', () =>
+      mail.notifyTeamAccountDeleted({
+        name,
+        email,
+        reason: options.reason ?? null,
+        details: options.details ?? null,
+        joinedAt,
+        scheduledFor: scheduled,
+      }),
+    );
   }
 
   if (options.export_data) {
