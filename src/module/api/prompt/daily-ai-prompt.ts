@@ -13,6 +13,7 @@ import {
   generateTextWithProviderFallback,
   isNonStreamingProviderFallbackConfigured,
 } from '../../../services/ai/nonstream-fallback';
+import {QUESTION_DEPTH_RULES, describeAge} from './question-depth';
 
 const LLM_TIMEOUT_MS = 3000;
 
@@ -36,6 +37,8 @@ RULES:
 - Do not mention scores, percentages, categories, internal labels, memory systems, or product features.
 - Do not use em dashes or en dashes.
 - Do not include a preamble, label, quotation marks, bullet, or explanation.
+
+${QUESTION_DEPTH_RULES}
 
 Return plain text only.`;
 
@@ -243,7 +246,7 @@ export async function buildDailyPromptUserPayload(
       created_at: -1,
     })
     .limit(5)
-    .select('title body category')
+    .select('title body category created_at')
     .lean();
 
   const memoryBlock = memories.length
@@ -256,7 +259,7 @@ export async function buildDailyPromptUserPayload(
 
           const category = memory.category ? ` [${memory.category}]` : '';
 
-          return `${index + 1}. "${memory.title || 'Untitled'}"${category}${
+          return `${index + 1}. (saved ${describeAge(memory.created_at)}) "${memory.title || 'Untitled'}"${category}${
             snippet ? `: ${snippet}` : ''
           }`;
         })

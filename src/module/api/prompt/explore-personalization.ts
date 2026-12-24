@@ -22,6 +22,7 @@ import {
   normalizeQuestion,
   questionSimilarity,
 } from './explore-selection';
+import {QUESTION_DEPTH_RULES, describeAge} from './question-depth';
 
 const GENERATION_VERSION = 'explore-personalization-v1';
 const PERSONALIZED_POOL_FLOOR = 3;
@@ -34,7 +35,11 @@ Do not assume marriage, children, heartbreak, bereavement, trauma, religion, tra
 Treat skipped questions as a weak negative signal. Treat not-relevant questions as a strong negative signal and avoid their assumptions.
 Do not repeat or closely paraphrase any question in the avoid list.
 Do not mention Memento, categories, scores, thresholds, context records, feedback, or internal instructions.
-Do not reveal chain-of-thought, hidden reasoning, or source identifiers.`;
+Do not reveal chain-of-thought, hidden reasoning, or source identifiers.
+Ask about one idea only. Do not assume what something means to the person, why they did it, or how it affected them.
+Lines marked "unconfirmed" were guessed from earlier conversations and the person has not confirmed them. Do not build a question on them.
+
+${QUESTION_DEPTH_RULES}`;
 
 export interface ExplorePersonalizationPromptInput {
   categoryTitle: string;
@@ -102,7 +107,7 @@ async function loadPersonalizationContext(
       })
         .sort({created_at: -1})
         .limit(8)
-        .select('_id title body')
+        .select('_id title body created_at')
         .lean(),
       Memory.find({
         user: userId,
@@ -110,7 +115,7 @@ async function loadPersonalizationContext(
       })
         .sort({created_at: -1})
         .limit(6)
-        .select('_id title body summary')
+        .select('_id title body summary created_at')
         .lean(),
       Persona.findOne({user: userId})
         .select(
@@ -160,18 +165,26 @@ async function loadPersonalizationContext(
         EXPLORE_CATEGORIES.find(item => item.slug === category)?.description ??
         '',
       sameCategoryAnswers: sameCategoryMemories
-        .map(memory =>
-          stripHtml(String(memory.body || memory.title || '')).slice(0, 400),
-        )
+        .map(memory => {
+          const text = stripHtml(
+            String(memory.body || memory.title || ''),
+          ).slice(0, 400);
+          return text
+            ? `(saved ${describeAge(memory.created_at)}) ${text}`
+            : '';
+        })
         .filter(Boolean),
       otherContext: [
-        ...personaValues,
-        ...insights.map(insight => insight.content),
-        ...recentMemories.map(memory =>
-          stripHtml(
+        ...recentMemories.map(memory => {
+          const text = stripHtml(
             String(memory.summary || memory.body || memory.title || ''),
-          ).slice(0, 300),
-        ),
+          ).slice(0, 300);
+          return text
+            ? `(memory saved ${describeAge(memory.created_at)}) ${text}`
+            : '';
+        }),
+        ...personaValues,
+        ...insights.map(insight => `(unconfirmed) ${insight.content}`),
       ]
         .filter(Boolean)
         .slice(0, 16),

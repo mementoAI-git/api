@@ -558,6 +558,7 @@ EVIDENCE RULES:
 - Do not infer relationship quality, motives, or feelings that the user did not state.
 - If evidence is ambiguous, omit the insight.
 - A possible insight is not better than no insight.
+- Record a recent decision or change as what happened. Do not infer what it means for their goals, vision, values, or direction. "User renamed their project from EHRMS to EnHealth" is good. "User is refocusing the vision of their health platform" is too strong.
 
 SPECIFICITY:
 Preserve names, relationships, places, dates, companies, pet names, and other concrete details when they matter to the memory or would plausibly help later. Do not store incidental details merely because they are specific.

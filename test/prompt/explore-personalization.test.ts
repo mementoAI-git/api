@@ -48,3 +48,25 @@ void test('builds category-specific context and distinguishes negative feedback 
   assert.match(prompt, /parenthood/i);
   assert.match(prompt, /drawing/i);
 });
+
+void test('keeps questions at the right depth for how recent things are', async () => {
+  const {QUESTION_DEPTH_RULES, describeAge} = await import(
+    '../../src/module/api/prompt/question-depth'
+  );
+  assert.ok(
+    EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION.includes(QUESTION_DEPTH_RULES),
+  );
+  assert.match(QUESTION_DEPTH_RULES, /last few days/);
+  const now = new Date('2026-12-24T12:00:00Z');
+  assert.equal(describeAge(new Date('2026-12-24T08:00:00Z'), now), 'today');
+  assert.equal(describeAge(new Date('2026-12-23T08:00:00Z'), now), 'yesterday');
+  assert.equal(
+    describeAge(new Date('2026-12-19T12:00:00Z'), now),
+    '5 days ago',
+  );
+  assert.equal(
+    describeAge(new Date('2026-11-24T12:00:00Z'), now),
+    '4 weeks ago',
+  );
+  assert.equal(describeAge(undefined, now), 'date unknown');
+});
