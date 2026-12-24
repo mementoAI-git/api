@@ -1,5 +1,14 @@
 import {FeedbackType} from '../database/model/feedback';
 
+export interface INotifyTeamAccountDeleted {
+  name: string;
+  email: string;
+  reason?: string | null;
+  details?: string | null;
+  joinedAt?: Date | null;
+  scheduledFor: Date;
+}
+
 export interface INotifyTeamFeedback {
   type: FeedbackType;
   message: string;

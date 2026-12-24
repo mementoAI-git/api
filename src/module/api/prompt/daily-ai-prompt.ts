@@ -13,8 +13,23 @@ import {
   generateTextWithProviderFallback,
   isNonStreamingProviderFallbackConfigured,
 } from '../../../services/ai/nonstream-fallback';
+import {QUESTION_DEPTH_RULES, describeAge} from './question-depth';
+import {
+  QUESTION_JSON_FORMAT,
+  QUESTION_STEP_RULES,
+  checkQuestionStep,
+  formatThreadHistory,
+  loadQuestionThreads,
+  parseThreadedQuestion,
+  type QuestionStep,
+  type ThreadSummary,
+  type ThreadedQuestion,
+} from './question-threads';
 
 const LLM_TIMEOUT_MS = 3000;
+
+/** The daily prompt is the first thing people see: keep it light. */
+export const DAILY_MAX_STEP: QuestionStep = 2;
 
 const SYSTEM_INSTRUCTION = `Write one daily reflection question for one person.
 
@@ -27,7 +42,7 @@ RULES:
 - Ask about one idea only.
 - Prefer something connected to what the person has recently chosen to talk or write about when there is a natural opening.
 - Areas with less existing context may be used only as a diversity signal. Never treat them as missing information that must be collected.
-- Do not manufacture unfinished emotional threads from ordinary statements.
+- Do not manufacture unfinished emotional storylines from ordinary statements.
 - Do not assume how the person feels, why they acted, or what something means to them.
 - Do not ask a question merely because an internal category has low coverage.
 - If recent context provides no useful direction, ask a light standalone question about their recent life, interests, choices, experiences, or perspective.
@@ -35,9 +50,14 @@ RULES:
 - Avoid generic prompts that could be sent unchanged to anyone.
 - Do not mention scores, percentages, categories, internal labels, memory systems, or product features.
 - Do not use em dashes or en dashes.
-- Do not include a preamble, label, quotation marks, bullet, or explanation.
+- Do not include a preamble or explanation.
 
-Return plain text only.`;
+${QUESTION_DEPTH_RULES}
+
+${QUESTION_STEP_RULES}
+The daily question uses step 1 or 2 only, never step 3.
+
+${QUESTION_JSON_FORMAT}`;
 
 export function stripHtmlSnippet(html: string): string {
   if (!html) return '';
@@ -198,6 +218,7 @@ export async function isDuplicateAnsweredPrompt(
 
 export async function buildDailyPromptUserPayload(
   userId: string,
+  threads: ThreadSummary[] = [],
 ): Promise<string> {
   let enrichmentBlock = '';
 
@@ -243,7 +264,7 @@ export async function buildDailyPromptUserPayload(
       created_at: -1,
     })
     .limit(5)
-    .select('title body category')
+    .select('title body category created_at')
     .lean();
 
   const memoryBlock = memories.length
@@ -256,7 +277,7 @@ export async function buildDailyPromptUserPayload(
 
           const category = memory.category ? ` [${memory.category}]` : '';
 
-          return `${index + 1}. "${memory.title || 'Untitled'}"${category}${
+          return `${index + 1}. (saved ${describeAge(memory.created_at)}) "${memory.title || 'Untitled'}"${category}${
             snippet ? `: ${snippet}` : ''
           }`;
         })
@@ -332,6 +353,8 @@ ${chatBlock}`
 ${avoidList}`,
   );
 
+  parts.push(formatThreadHistory(threads, DAILY_MAX_STEP));
+
   return `<reflection_context>
 ${parts.join('\n\n')}
 </reflection_context>`;
@@ -384,16 +407,20 @@ Write one reflection question.`;
 
 export async function generateDailyAiQuestionWithRetry(
   userId: string,
-): Promise<string | null> {
-  const payload = await buildDailyPromptUserPayload(userId);
+): Promise<ThreadedQuestion | null> {
+  const threads = await loadQuestionThreads(userId);
+  const payload = await buildDailyPromptUserPayload(userId, threads);
 
-  const attempt = async (avoid?: string): Promise<string | null> => {
+  // Each try either returns a usable question or a reason the next try should
+  // avoid (a repeat, a step too deep, or an unreadable reply).
+  const attempt = async (
+    rejection?: string,
+  ): Promise<{question: ThreadedQuestion} | {reason: string} | null> => {
     try {
-      const retryInstruction = avoid
+      const retryInstruction = rejection
         ? `
 
-Do not ask this rejected question or a close paraphrase of it:
-${JSON.stringify(avoid)}`
+Your previous answer was rejected: ${rejection} Write a different question that follows the rules.`
         : '';
 
       const raw = await withTimeout(
@@ -401,25 +428,62 @@ ${JSON.stringify(avoid)}`
         LLM_TIMEOUT_MS,
       );
 
-      const question = normalizePromptSentence(raw);
+      const parsed = parseThreadedQuestion(raw);
+      if (!parsed) {
+        return {reason: 'It was not the required JSON object.'};
+      }
+      const question = normalizePromptSentence(parsed.question);
+      if (!question) return {reason: 'The question was empty.'};
 
-      return question || null;
+      const checked = checkQuestionStep(
+        {...parsed, question},
+        threads,
+        DAILY_MAX_STEP,
+      );
+      if ('reason' in checked) return {reason: checked.reason};
+
+      if (await isDuplicateAnsweredPrompt(userId, question)) {
+        return {
+          reason: `${JSON.stringify(question)} repeats a question they already answered.`,
+        };
+      }
+      return {question: checked.question};
     } catch {
       return null;
     }
   };
 
-  let text = await attempt();
+  const first = await attempt();
+  if (!first) return null;
+  if ('question' in first) return first.question;
 
-  if (text && (await isDuplicateAnsweredPrompt(userId, text))) {
-    text = await attempt(text);
+  const second = await attempt(first.reason);
+  return second && 'question' in second ? second.question : null;
+}
+
+/**
+ * Thread and step of the day's AI question, for a story that answers it.
+ * Empty when the cached question differs or predates thread tracking.
+ */
+export async function dailyPromptThread(
+  userId: string,
+  dateKey: string,
+  promptText: string,
+): Promise<{prompt_thread?: string; prompt_step?: number}> {
+  const cached = await DailyAiPromptCache.findOne({
+    user: userId,
+    date_key: dateKey,
+  })
+    .select('prompt_text thread step')
+    .lean();
+  if (
+    !cached?.thread ||
+    !cached.step ||
+    normalizeForDedupe(cached.prompt_text) !== normalizeForDedupe(promptText)
+  ) {
+    return {};
   }
-
-  if (text && (await isDuplicateAnsweredPrompt(userId, text))) {
-    return null;
-  }
-
-  return text;
+  return {prompt_thread: cached.thread, prompt_step: cached.step};
 }
 
 export async function getCachedAiPrompt(
@@ -439,9 +503,10 @@ export async function getCachedAiPrompt(
 export async function setCachedAiPrompt(
   userId: string,
   dateKey: string,
-  promptText: string,
+  generated: ThreadedQuestion,
 ): Promise<void> {
-  const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000);
+  // Kept past the day it serves so staff can see how each depth step lands.
+  const expiresAt = new Date(Date.now() + 45 * 24 * 60 * 60 * 1000);
 
   await DailyAiPromptCache.findOneAndUpdate(
     {
@@ -452,7 +517,9 @@ export async function setCachedAiPrompt(
     {
       user: userId,
       date_key: dateKey,
-      prompt_text: promptText,
+      prompt_text: generated.question,
+      thread: generated.thread,
+      step: generated.step,
       generated_at: new Date(),
       expires_at: expiresAt,
     },

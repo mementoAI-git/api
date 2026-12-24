@@ -28,6 +28,15 @@ export interface ITranscriptionData {
   segments: ITranscriptionSegment[];
   // When someone was audible in a recorded voice call; the rest is silence.
   speech?: ISpeechSpan[];
+  // Voice calls: "live" is the transcript made during the call; "scribe"
+  // (ElevenLabs) or "fluid" (our speech server) one made afterwards from the
+  // recording.
+  source?: 'live' | 'scribe' | 'fluid';
+  // The live transcript, kept when a recording transcript replaced it.
+  live_segments?: ITranscriptionSegment[];
+  // "fluid" once the segments were re-timed from the speech server's words;
+  // "unmatched" when that was tried and the words didn't match well enough.
+  timing?: 'fluid' | 'unmatched';
 }
 
 export type FileStorageProvider = 's3' | 'gcs' | 'cloudinary';
@@ -88,6 +97,9 @@ const transcriptionDataSchema = new Schema(
       ],
       default: undefined,
     },
+    source: {type: String, enum: ['live', 'scribe', 'fluid']},
+    live_segments: {type: [transcriptionSegmentSchema], default: undefined},
+    timing: {type: String, enum: ['fluid', 'unmatched']},
   },
   {_id: false},
 );

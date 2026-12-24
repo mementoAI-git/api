@@ -38,3 +38,16 @@ export async function disable(
     next(error);
   }
 }
+
+export async function getWebKey(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await service.getWebKey();
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}

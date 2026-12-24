@@ -1,5 +1,6 @@
 import {body} from 'express-validator';
 import {parseSocialAccountUpdate} from '../../../utils/social-accounts';
+import {parseProfileLinks} from '../../../utils/profile-links';
 
 export default {
   setPassword: [
@@ -55,6 +56,12 @@ export default {
       .custom(value => parseSocialAccountUpdate(value) !== null)
       .withMessage(
         'Social accounts must contain valid HTTPS profile links for supported platforms',
+      ),
+    body('profile_links')
+      .optional()
+      .custom(value => parseProfileLinks(value) !== null)
+      .withMessage(
+        'Links need a short label and an HTTPS address, up to 10 of them',
       ),
     body('important_notes').optional().isArray(),
     body('key_preferences').optional().isArray(),

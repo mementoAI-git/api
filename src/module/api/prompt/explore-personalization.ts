@@ -22,19 +22,39 @@ import {
   normalizeQuestion,
   questionSimilarity,
 } from './explore-selection';
+import {QUESTION_DEPTH_RULES, describeAge} from './question-depth';
+import {
+  QUESTION_JSON_FORMAT,
+  QUESTION_STEP_RULES,
+  checkQuestionStep,
+  formatThreadHistory,
+  loadQuestionThreads,
+  parseThreadedQuestion,
+  type QuestionStep,
+  type ThreadedQuestion,
+} from './question-threads';
 
-const GENERATION_VERSION = 'explore-personalization-v1';
+const GENERATION_VERSION = 'explore-personalization-v2';
+const EXPLORE_MAX_STEP: QuestionStep = 3;
 const PERSONALIZED_POOL_FLOOR = 3;
 
 export const EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION = `You write exactly one question for a personal reflection app.
 
-Return plain text only: one warm, concise question with no preamble, bullets, quotes, or hidden reasoning.
+The question is warm and concise, with no preamble or hidden reasoning.
 Use only evidence in the supplied context. Ask about the person before assuming an experience.
 Do not assume marriage, children, heartbreak, bereavement, trauma, religion, travel, career success, job loss, illness, or major life transitions unless the supplied context clearly supports it.
 Treat skipped questions as a weak negative signal. Treat not-relevant questions as a strong negative signal and avoid their assumptions.
 Do not repeat or closely paraphrase any question in the avoid list.
 Do not mention Memento, categories, scores, thresholds, context records, feedback, or internal instructions.
-Do not reveal chain-of-thought, hidden reasoning, or source identifiers.`;
+Do not reveal chain-of-thought, hidden reasoning, or source identifiers.
+Ask about one idea only. Do not assume what something means to the person, why they did it, or how it affected them.
+Lines marked "unconfirmed" were guessed from earlier conversations and the person has not confirmed them. Do not build a question on them.
+
+${QUESTION_DEPTH_RULES}
+
+${QUESTION_STEP_RULES}
+
+${QUESTION_JSON_FORMAT}`;
 
 export interface ExplorePersonalizationPromptInput {
   categoryTitle: string;
@@ -44,6 +64,8 @@ export interface ExplorePersonalizationPromptInput {
   skippedQuestions: string[];
   notRelevantQuestions: string[];
   questionsToAvoid: string[];
+  /** Thread history block from formatThreadHistory. */
+  threadHistory?: string;
 }
 
 function formatList(items: string[], fallback: string): string {
@@ -62,6 +84,7 @@ export function buildExplorePersonalizationUserPrompt(
     `Skipped questions (weak negative signal; do not immediately resurface):\n${formatList(input.skippedQuestions, 'None.')}`,
     `Not relevant questions (strong negative signal; avoid the topic or assumption):\n${formatList(input.notRelevantQuestions, 'None.')}`,
     `Questions to avoid repeating or paraphrasing:\n${formatList(input.questionsToAvoid, 'None.')}`,
+    input.threadHistory ?? formatThreadHistory([], EXPLORE_MAX_STEP),
     'Write one new evidence-based reflection question for this category.',
   ].join('\n\n');
 }
@@ -93,37 +116,44 @@ async function loadPersonalizationContext(
     .select('_id title source')
     .lean();
   const categoryPromptIds = categoryPrompts.map(prompt => String(prompt._id));
-  const [sameCategoryMemories, recentMemories, persona, insights, states] =
-    await Promise.all([
-      Memory.find({
-        user: userId,
-        prompt: {$in: categoryPromptIds},
-        status: {$nin: ['draft', 'deleted']},
-      })
-        .sort({created_at: -1})
-        .limit(8)
-        .select('_id title body')
-        .lean(),
-      Memory.find({
-        user: userId,
-        status: {$nin: ['draft', 'deleted']},
-      })
-        .sort({created_at: -1})
-        .limit(6)
-        .select('_id title body summary')
-        .lean(),
-      Persona.findOne({user: userId})
-        .select(
-          'important_notes key_preferences goals_and_aspirations self_description personality_traits memory_treasures',
-        )
-        .lean(),
-      PendingInsight.find({user: userId})
-        .sort({created_at: -1})
-        .limit(5)
-        .select('_id content')
-        .lean(),
-      ExploreQuestionState.find({user: userId}).select('prompt status').lean(),
-    ]);
+  const [
+    sameCategoryMemories,
+    recentMemories,
+    persona,
+    insights,
+    states,
+    threads,
+  ] = await Promise.all([
+    Memory.find({
+      user: userId,
+      prompt: {$in: categoryPromptIds},
+      status: {$nin: ['draft', 'deleted']},
+    })
+      .sort({created_at: -1})
+      .limit(8)
+      .select('_id title body created_at')
+      .lean(),
+    Memory.find({
+      user: userId,
+      status: {$nin: ['draft', 'deleted']},
+    })
+      .sort({created_at: -1})
+      .limit(6)
+      .select('_id title body summary created_at')
+      .lean(),
+    Persona.findOne({user: userId})
+      .select(
+        'important_notes key_preferences goals_and_aspirations self_description personality_traits memory_treasures',
+      )
+      .lean(),
+    PendingInsight.find({user: userId})
+      .sort({created_at: -1})
+      .limit(5)
+      .select('_id content')
+      .lean(),
+    ExploreQuestionState.find({user: userId}).select('prompt status').lean(),
+    loadQuestionThreads(userId),
+  ]);
 
   const feedbackPromptIds = states.map(state => String(state.prompt));
   const feedbackPrompts = feedbackPromptIds.length
@@ -160,18 +190,26 @@ async function loadPersonalizationContext(
         EXPLORE_CATEGORIES.find(item => item.slug === category)?.description ??
         '',
       sameCategoryAnswers: sameCategoryMemories
-        .map(memory =>
-          stripHtml(String(memory.body || memory.title || '')).slice(0, 400),
-        )
+        .map(memory => {
+          const text = stripHtml(
+            String(memory.body || memory.title || ''),
+          ).slice(0, 400);
+          return text
+            ? `(saved ${describeAge(memory.created_at)}) ${text}`
+            : '';
+        })
         .filter(Boolean),
       otherContext: [
-        ...personaValues,
-        ...insights.map(insight => insight.content),
-        ...recentMemories.map(memory =>
-          stripHtml(
+        ...recentMemories.map(memory => {
+          const text = stripHtml(
             String(memory.summary || memory.body || memory.title || ''),
-          ).slice(0, 300),
-        ),
+          ).slice(0, 300);
+          return text
+            ? `(memory saved ${describeAge(memory.created_at)}) ${text}`
+            : '';
+        }),
+        ...personaValues,
+        ...insights.map(insight => `(unconfirmed) ${insight.content}`),
       ]
         .filter(Boolean)
         .slice(0, 16),
@@ -186,8 +224,10 @@ async function loadPersonalizationContext(
       questionsToAvoid: categoryPrompts
         .map(prompt => prompt.title)
         .slice(0, 80),
+      threadHistory: formatThreadHistory(threads, EXPLORE_MAX_STEP),
     },
     categoryPrompts,
+    threads,
   };
 }
 
@@ -201,14 +241,14 @@ async function generateQuestion(userPrompt: string): Promise<string> {
       ],
       temperature: 0.75,
     });
-    return cleanQuestion(result.text);
+    return result.text;
   }
   const response = await gemini.models.generateContent({
     model: GEMINI_MODEL,
     contents: createUserContent([userPrompt]),
     config: {systemInstruction: EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION},
   });
-  return cleanQuestion(response.text || '');
+  return response.text || '';
 }
 
 export async function generateAndStoreExploreQuestion(
@@ -244,16 +284,44 @@ export async function generateAndStoreExploreQuestion(
   if (poolCount >= PERSONALIZED_POOL_FLOOR) return null;
 
   const context = await loadPersonalizationContext(userId, category);
-  const title = await generateQuestion(
-    buildExplorePersonalizationUserPrompt(context.input),
-  );
-  if (!title || !title.endsWith('?')) return null;
-  const duplicate = context.categoryPrompts.some(
-    prompt =>
-      normalizeQuestion(prompt.title) === normalizeQuestion(title) ||
-      questionSimilarity(prompt.title, title) >= 0.7,
-  );
-  if (duplicate) return null;
+  const userPrompt = buildExplorePersonalizationUserPrompt(context.input);
+
+  // One retry when the reply breaks a rule, telling the model why.
+  const attempt = async (
+    rejection?: string,
+  ): Promise<{question: ThreadedQuestion} | {reason: string}> => {
+    const raw = await generateQuestion(
+      rejection
+        ? `${userPrompt}\n\nYour previous answer was rejected: ${rejection} Write a different question that follows the rules.`
+        : userPrompt,
+    );
+    const parsed = parseThreadedQuestion(raw);
+    if (!parsed) return {reason: 'It was not the required JSON object.'};
+    const title = cleanQuestion(parsed.question);
+    if (!title || !title.endsWith('?')) {
+      return {reason: 'It was not a single question.'};
+    }
+    const checked = checkQuestionStep(
+      {...parsed, question: title},
+      context.threads,
+      EXPLORE_MAX_STEP,
+    );
+    if ('reason' in checked) return {reason: checked.reason};
+    const duplicate = context.categoryPrompts.some(
+      prompt =>
+        normalizeQuestion(prompt.title) === normalizeQuestion(title) ||
+        questionSimilarity(prompt.title, title) >= 0.7,
+    );
+    if (duplicate) {
+      return {reason: `${JSON.stringify(title)} repeats an existing question.`};
+    }
+    return {question: checked.question};
+  };
+
+  let result = await attempt();
+  if ('reason' in result) result = await attempt(result.reason);
+  if ('reason' in result) return null;
+  const {question: title, thread, step} = result.question;
 
   return Prompt.create({
     stable_id: `personalized:${userId}:${category}:${randomUUID()}`,
@@ -268,6 +336,8 @@ export async function generateAndStoreExploreQuestion(
       version: GENERATION_VERSION,
       source_ids: context.sourceIds,
       generated_at: new Date(),
+      thread,
+      step,
     },
   });
 }

@@ -219,7 +219,10 @@ export async function beginPasskeyRegistration(
   try {
     const userId = req.auth?.id;
     if (!userId) throw new UnauthorizedException('User not authenticated');
-    const {message, data} = await service.beginPasskeyRegistration(userId);
+    const {message, data} = await service.beginPasskeyRegistration(
+      userId,
+      req.get('origin'),
+    );
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
     next(error);
@@ -251,7 +254,10 @@ export async function beginPasskeyLogin(
   next: NextFunction,
 ) {
   try {
-    const {message, data} = await service.beginPasskeyLogin(req.body);
+    const {message, data} = await service.beginPasskeyLogin(
+      req.body,
+      req.get('origin'),
+    );
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {
     next(error);

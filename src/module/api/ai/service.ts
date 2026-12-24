@@ -82,6 +82,14 @@ import {
   createDictationPrompt,
   tidyDictation,
 } from '../../../services/asr/dictation-cleanup';
+import {isFluidSpeechConfigured} from '../../../services/asr/fluid-speech';
+import {hasTranscriptText} from '../../../services/asr/transcript-text';
+import {transcribeWithFluidFallback} from '../../../services/asr/fluid-fallback';
+import {
+  readStoredAudio,
+  refreshAfterTranscriptChange,
+  retimeStoredTranscript,
+} from '../../../services/asr/transcript-follow-up';
 import {
   getPromptRegistrySnapshot,
   getPromptVersion,
@@ -931,7 +939,21 @@ export async function transcribeAudio(
     throw new NotFoundException('Invalid file type ');
   }
 
-  if (file && !isEmpty(file.transcription)) {
+  // An empty transcript is never kept, so a recording that came back empty
+  // once (an engine hiccup) is transcribed again next time.
+  if (file && hasTranscriptText(file.transcription)) {
+    // Saved as text only: give it timed lines in the background.
+    if (!file.transcription?.segments?.length && !file.transcription?.timing) {
+      const fileId = String(file._id);
+      setImmediate(() => {
+        retimeStoredTranscript(fileId).catch(error =>
+          logger.warn(
+            {err: error, fileId},
+            'Recording transcript timing failed',
+          ),
+        );
+      });
+    }
     return {message: 'Transcription successful', data: file.transcription};
   }
 
@@ -965,12 +987,44 @@ export async function transcribeAudio(
   const vocabulary = await loadTranscriptionVocabulary(
     ownerId ?? (file?.user ? String(file.user) : undefined),
   );
-  const result = await transcribeWithConfiguredAsr({
-    transcriptionPrompt: prompt,
-    textOnly,
-    processedFilePart: processedFile,
-    vocabulary,
-  });
+
+  const userId = ownerId ?? (file?.user ? String(file.user) : undefined);
+  let heardBySpeechServer = false;
+  let result: Awaited<ReturnType<typeof transcribeWithConfiguredAsr>>;
+  try {
+    result = await transcribeWithConfiguredAsr({
+      transcriptionPrompt: prompt,
+      textOnly,
+      processedFilePart: processedFile,
+      vocabulary,
+    });
+  } catch (asrError) {
+    // Every hosted engine failed: our own speech server is the last resort.
+    if (!isFluidSpeechConfigured()) throw asrError;
+    logger.warn(
+      {err: asrError, kind: input.kind},
+      'Hosted transcription failed; using the speech server',
+    );
+    const audio =
+      input.kind === 'recording'
+        ? input.file.buffer
+        : await readStoredAudio(file as NonNullable<typeof file>);
+    const data = await transcribeWithFluidFallback({
+      audio,
+      mimeType: input.kind === 'recording' ? input.mimeType : file!.type,
+      textOnly,
+      cleanup,
+      vocabulary,
+      userId,
+    });
+    heardBySpeechServer = true;
+    result = {
+      data,
+      provider: 'fluid',
+      model: 'fluid-speech-pro',
+      usedFallback: true,
+    };
+  }
   void recordAiMetric({
     event: 'ai_route',
     task: 'transcription',
@@ -983,14 +1037,14 @@ export async function transcribeAudio(
     metadata: {architecture: 'phase1_asr_abstraction_with_fallback', cleanup},
   });
   // Gemini tidies in the same pass; Whisper only hears, so its text is tidied after.
-  if (cleanup && result.provider === groq.providerId) {
+  if (cleanup && !heardBySpeechServer && result.provider === groq.providerId) {
     result.data = {
       ...result.data,
       full_text: await tidyDictation(result.data.full_text ?? ''),
     };
   }
 
-  if (shouldRunAsrShadow()) {
+  if (!heardBySpeechServer && shouldRunAsrShadow()) {
     void (async () => {
       try {
         const shadow = await transcribeWithShadowProvider({
@@ -1033,7 +1087,26 @@ export async function transcribeAudio(
     })();
   }
 
-  if (file) await file.updateOne({transcription: result.data});
+  if (file && !hasTranscriptText(result.data)) {
+    logger.warn(
+      {fileId: String(file._id), provider: result.provider},
+      'Recording transcript came back empty; not saving it',
+    );
+  } else if (file) {
+    await file.updateOne({transcription: result.data});
+    const fileId = String(file._id);
+    setImmediate(() => {
+      void (async () => {
+        if (!heardBySpeechServer) await retimeStoredTranscript(fileId);
+        if (userId) await refreshAfterTranscriptChange({userId, fileId});
+      })().catch(error =>
+        logger.warn(
+          {err: error, fileId},
+          'Recording transcript follow-up failed',
+        ),
+      );
+    });
+  }
   return {message: 'Transcription successful', data: result.data};
 }
 

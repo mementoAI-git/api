@@ -10583,6 +10583,34 @@
         ]
       }
     },
+    "/staff/question-depth": {
+      "get": {
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": "Standard API response envelope"
+          },
+          "400": {
+            "description": "Invalid input"
+          },
+          "401": {
+            "description": "Staff login required or session expired"
+          },
+          "403": {
+            "description": "Permission or request origin rejected"
+          }
+        },
+        "security": [
+          {
+            "staffCookie": []
+          }
+        ],
+        "summary": "How AI-written reflection questions land at each depth step over the last 30 days; operations:read. daily has steps 1 and 2 with asked and answered; explore has steps 1 to 3 with asked, answered, skipped and not_relevant. Counts only, no question or story text.",
+        "tags": [
+          "Staff"
+        ]
+      }
+    },
     "/staff/session": {
       "get": {
         "parameters": [],

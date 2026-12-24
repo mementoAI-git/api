@@ -29,6 +29,9 @@ export interface IMemory {
   /** AI daily prompt text when there is no Prompt catalog document */
   prompt_text?: string;
   prompt_type?: 'static' | 'ai-generated';
+  /** Thread and step of the AI daily question this story answers. */
+  prompt_thread?: string;
+  prompt_step?: number;
   /** YYYY-MM-DD (user local) for daily reflection + chat context */
   reflection_day_key?: string;
   session_id?: string;
@@ -104,6 +107,8 @@ const memory = new Schema<IMemory>(
       type: String,
       enum: ['static', 'ai-generated'],
     },
+    prompt_thread: String,
+    prompt_step: Number,
     reflection_day_key: String,
     session_id: String,
     last_opened: Date,

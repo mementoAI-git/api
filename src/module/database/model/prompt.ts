@@ -7,6 +7,10 @@ export interface ExploreGenerationContext {
   version: string;
   source_ids: string[];
   generated_at?: Date;
+  /** Subject this question belongs to, e.g. "EnHealth rename". */
+  thread?: string;
+  /** Depth: 1 what happened, 2 how it's going, 3 what it means. */
+  step?: number;
 }
 
 export interface IPrompt {
@@ -30,6 +34,8 @@ const generationContext = new Schema<ExploreGenerationContext>(
     version: String,
     source_ids: [String],
     generated_at: Date,
+    thread: String,
+    step: Number,
   },
   {_id: false},
 );

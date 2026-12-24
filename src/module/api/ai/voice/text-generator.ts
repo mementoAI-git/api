@@ -14,7 +14,10 @@ function isRetryable(error: unknown): boolean {
   return /UNAVAILABLE|high demand/i.test(String((error as Error)?.message));
 }
 
-export type VoiceTextTask = 'voice_transcript_cleanup' | 'voice_call_summary';
+export type VoiceTextTask =
+  | 'voice_transcript_cleanup'
+  | 'voice_call_summary'
+  | 'recording_transcript_cleanup';
 
 export type GenerateVoiceJsonOptions = {
   /** Rejects an answer that cannot be used, so the next source is tried. */

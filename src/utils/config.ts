@@ -150,6 +150,10 @@ export const VOICE_TURN_GAP_MS = Number(process.env.VOICE_TURN_GAP_MS || 1200);
 export const ELEVENLABS_API_KEY = process.env.ELEVENLABS_API_KEY;
 export const ELEVENLABS_BASE_URL =
   process.env.ELEVENLABS_BASE_URL || 'https://api.elevenlabs.io/v1';
+// Our own speech server (ops/speech-server): FluidVoice's open model, used
+// for call transcripts when ElevenLabs Scribe can't be reached.
+export const SPEECH_SERVER_URL = process.env.SPEECH_SERVER_URL;
+export const SPEECH_SERVER_TOKEN = process.env.SPEECH_SERVER_TOKEN;
 export const ELEVENLABS_TTS_MODEL_ID =
   process.env.ELEVENLABS_TTS_MODEL_ID || 'eleven_multilingual_v2';
 export const ASR_PROVIDER = (
@@ -373,3 +377,9 @@ export const staffConfig = () => ({
 
 export const GEMINI_TTS_MODEL_VERSION =
   process.env.GEMINI_TTS_MODEL_VERSION || 'gemini-3.8-flash-tts';
+
+// Web Push (VAPID)
+export const VAPID_PUBLIC_KEY = process.env.VAPID_PUBLIC_KEY || null;
+export const VAPID_PRIVATE_KEY = process.env.VAPID_PRIVATE_KEY || null;
+export const VAPID_SUBJECT =
+  process.env.VAPID_SUBJECT || 'mailto:noreply@mymemento.io';

@@ -38,6 +38,7 @@ export interface IUpdateContext {
       string | null
     >
   >;
+  profile_links?: Array<{label: string; url: string}>;
   current_priority?: string[];
   join_reasons?: string[];
 }

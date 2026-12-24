@@ -19,7 +19,11 @@ import * as path from 'path';
 import juice from 'juice';
 import {IBeneficiary} from '../database/model/beneficiary';
 import User from '../database/model/user';
-import {INotifyTeamFeedback, SecurityEvent} from './interface';
+import {
+  INotifyTeamAccountDeleted,
+  INotifyTeamFeedback,
+  SecurityEvent,
+} from './interface';
 import otp, {OtpType} from '../../services/otp';
 import {RECOVERY_CODE_TTL_SECONDS} from '../../services/password-recovery';
 import logger from '../../utils/logger';
@@ -591,6 +595,32 @@ class MailService {
   }
 
   /**
+   * Tell the team someone deleted their account and why, so the reason outlives the account
+   * (the user record and its reason are purged after the grace period).
+   */
+  async notifyTeamAccountDeleted(payload: INotifyTeamAccountDeleted) {
+    const {name, email, reason, details, joinedAt, scheduledFor} = payload;
+    const who = name ? `${name} <${email}>` : email;
+    const text = [
+      `Reason: ${ACCOUNT_DELETION_REASON_LABELS[reason ?? ''] ?? 'No reason given'}`,
+      ...(details ? ['', details] : []),
+      '',
+      '---',
+      `Account: ${who}`,
+      ...(joinedAt ? [`Joined: ${formatEventTime(joinedAt)}`] : []),
+      `Deleted: ${formatEventTime(new Date())}`,
+      `Purged after: ${formatEventTime(scheduledFor)}`,
+    ].join('\n');
+
+    await this.send({
+      to: SUPPORT_MAILS,
+      subject: `Account deleted: ${name || email}`,
+      replyTo: email,
+      text,
+    });
+  }
+
+  /**
    * Notify team about new feedback
    */
   async notifyTeamFeedback(payload: INotifyTeamFeedback) {
@@ -628,6 +658,17 @@ class MailService {
     });
   }
 }
+
+/** The reasons offered in the delete-account dialog, as the person read them. */
+const ACCOUNT_DELETION_REASON_LABELS: Record<string, string> = {
+  unsatisfied: 'Unsatisfied with the product experience',
+  'not-using': 'I’m not using my Memento enough',
+  'issues-unresolved': 'My issues with Memento were not resolved',
+  'safety-privacy': 'Safety or privacy concerns',
+  'taking-break': 'I’m taking a break',
+  other: 'Something else',
+  'cant-say': 'Can’t say for now',
+};
 
 export default new MailService();
 

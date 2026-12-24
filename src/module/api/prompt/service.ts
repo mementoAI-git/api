@@ -206,7 +206,7 @@ export const getPrompts = async (user_id: string, date_key?: string) => {
     const generated = await generateDailyAiQuestionWithRetry(user_id);
     if (generated) {
       await setCachedAiPrompt(user_id, dk, generated);
-      cachedAi = generated;
+      cachedAi = generated.question;
     }
   }
 

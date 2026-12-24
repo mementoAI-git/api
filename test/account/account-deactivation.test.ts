@@ -43,6 +43,9 @@ describe('account deactivation grace period', () => {
     const deactivated = vi
       .spyOn(mail, 'sendAccountDeactivated')
       .mockResolvedValue(undefined);
+    const team = vi
+      .spyOn(mail, 'notifyTeamAccountDeleted')
+      .mockResolvedValue(undefined);
     const publish = vi.spyOn(queues, 'publishAccountPurge');
     const user = await passwordUser();
     const before = Date.now();
@@ -64,6 +67,16 @@ describe('account deactivation grace period', () => {
     expect(result.data).toMatchObject({deactivated: true, grace_days: 14});
     expect(publish).not.toHaveBeenCalled();
     expect(deactivated).toHaveBeenCalledTimes(1);
+    // The team hears why, since the reason is purged with the account.
+    await vi.waitFor(() =>
+      expect(team).toHaveBeenCalledWith(
+        expect.objectContaining({
+          email: user.email,
+          reason: 'other',
+          details: 'Moving to paper journals',
+        }),
+      ),
+    );
   });
 
   it("revokes the account's Sign in with Apple token and forgets it", async () => {

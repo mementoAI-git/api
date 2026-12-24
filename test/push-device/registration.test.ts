@@ -10,6 +10,15 @@ import {
 import {createTestApp} from '../helpers/app';
 import {createUserFixture, issueLegacyAccessToken} from '../helpers/factories';
 
+const VALID_WEB_SUBSCRIPTION = JSON.stringify({
+  endpoint: 'https://fcm.googleapis.com/fcm/send/test-registration-token',
+  expirationTime: null,
+  keys: {
+    p256dh: 'BNbxkPBfzHMDgdlhj3H3nqhzCbxYZN0dN_test_key',
+    auth: 'test-auth-secret',
+  },
+});
+
 describe('push device registration', () => {
   beforeAll(connectTestDatabase);
   afterEach(clearTestDatabase);
@@ -84,7 +93,7 @@ describe('push device registration', () => {
     await request(app)
       .put('/push-devices/install-456')
       .set('Authorization', `Bearer ${token}`)
-      .send({platform: 'web', push_token: 'token'});
+      .send({platform: 'web', push_token: VALID_WEB_SUBSCRIPTION});
     const firstDelete = await request(app)
       .delete('/push-devices/install-456')
       .set('Authorization', `Bearer ${token}`);

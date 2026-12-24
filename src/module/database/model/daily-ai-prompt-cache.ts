@@ -4,6 +4,8 @@ export interface IDailyAiPromptCache {
   user: string;
   date_key: string;
   prompt_text: string;
+  thread?: string;
+  step?: number;
   generated_at: Date;
   expires_at: Date;
 }
@@ -24,6 +26,8 @@ const dailyAiPromptCacheSchema = new Schema<IDailyAiPromptCache>(
       type: String,
       required: true,
     },
+    thread: String,
+    step: Number,
     generated_at: {
       type: Date,
       default: Date.now,

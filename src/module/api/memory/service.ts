@@ -33,6 +33,7 @@ import {
   IQuickCapturePayload,
 } from './interface';
 import Bookmark from '../../database/model/bookmarks';
+import {dailyPromptThread} from '../prompt/daily-ai-prompt';
 import {track} from '../activity/service';
 import {
   filterGenerator,
@@ -401,7 +402,7 @@ export async function quickCaptureMemory(
 
   const promptType = payload.prompt_type;
   const reflectionDayKey = (payload.reflection_day_key || '').trim();
-  let promptFields: Record<string, string> = {};
+  let promptFields: Record<string, string | number> = {};
 
   if (promptType) {
     if (!PROMPT_DATE_RE.test(reflectionDayKey)) {
@@ -436,6 +437,7 @@ export async function quickCaptureMemory(
         prompt_text: ptext,
         prompt_type: 'ai-generated',
         reflection_day_key: reflectionDayKey,
+        ...(await dailyPromptThread(user_id, reflectionDayKey, ptext)),
       };
     }
   }

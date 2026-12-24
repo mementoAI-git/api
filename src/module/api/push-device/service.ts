@@ -2,6 +2,7 @@ import {createHash} from 'crypto';
 import {StatusCodes} from 'http-status-codes';
 import type {MementoClient} from '../../../contracts/response';
 import {ServiceError, UnprocessableContent} from '../../../utils/service-error';
+import {VAPID_PUBLIC_KEY} from '../../../utils/config';
 import PushDevice, {
   type IPushDevice,
   type PushPlatform,
@@ -76,6 +77,13 @@ export async function disable(userId: string, installationId: string) {
   return {
     message: 'Push device disabled successfully',
     data: device ? toPushDeviceDto(device) : null,
+  };
+}
+
+export function getWebKey() {
+  return {
+    message: 'Web push key retrieved',
+    data: {public_key: VAPID_PUBLIC_KEY ?? null},
   };
 }
 

@@ -3,6 +3,7 @@ import {
   queueSocialAccountDiscovery,
 } from '../../../services/queues/insights';
 import {parseSocialAccountUpdate} from '../../../utils/social-accounts';
+import {parseProfileLinks} from '../../../utils/profile-links';
 import {BACKEND_URL} from '../../../utils/config';
 import {
   convertBannerImage,
@@ -747,6 +748,12 @@ export async function updateContext(payload: IUpdateContext, user_id: string) {
     }
   }
 
+  if (payload.profile_links !== undefined) {
+    const links = parseProfileLinks(payload.profile_links);
+    if (links === null) throw new BadRequestException('Invalid profile links');
+    updateDoc.profile_links = links;
+  }
+
   // Set last_array_update when arrays are modified
   if (isModifyingArrays) {
     updateDoc.last_array_update = new Date();
@@ -822,7 +829,8 @@ export async function deleteUser(
     requestedAt.getTime() + ACCOUNT_DELETION_GRACE_MS,
   );
   let scheduled = scheduledFor;
-  let notify: {email: string; name: string} | null = null;
+  let notify: {email: string; name: string; joinedAt: Date | null} | null =
+    null;
   const commandId = await withTransaction(async session => {
     const user = await User.findById(user_id).session(session);
     if (!user) throw new NotFoundException('User not found');
@@ -833,6 +841,7 @@ export async function deleteUser(
       notify = {
         email: user.email,
         name: user.first_name || user.nickname || '',
+        joinedAt: user.created_at ? new Date(user.created_at) : null,
       };
     }
     await User.findByIdAndUpdate(
@@ -900,10 +909,20 @@ export async function deleteUser(
   }
 
   if (notify) {
-    const {email, name} = notify;
+    const {email, name, joinedAt} = notify;
     void mail
       .sendAccountDeactivated({email, name, scheduled_for: scheduled})
       .catch(() => logger.warn('Account deactivation email failed'));
+    notifyInBackground('account-deleted-team', () =>
+      mail.notifyTeamAccountDeleted({
+        name,
+        email,
+        reason: options.reason ?? null,
+        details: options.details ?? null,
+        joinedAt,
+        scheduledFor: scheduled,
+      }),
+    );
   }
 
   if (options.export_data) {

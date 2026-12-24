@@ -373,3 +373,17 @@ export async function initializeMemoryPurge(): Promise<void> {
     {opts: {removeOnComplete: true, removeOnFail: 10}},
   );
 }
+
+export async function initializeDailyReminderSweep(): Promise<void> {
+  if (!systemQueue) {
+    logger.error(
+      'System queue not available, daily reminder sweep cannot be scheduled',
+    );
+    return;
+  }
+  await systemQueue.upsertJobScheduler(
+    queueNames.system.jobs.dailyReminderSweep,
+    {every: 5 * 60 * 1000},
+    {opts: {removeOnComplete: true, removeOnFail: 10}},
+  );
+}

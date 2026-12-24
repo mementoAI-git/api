@@ -228,8 +228,14 @@ function latinShare(text: string): number {
  * facts: no new names or places, the same numbers and negations, about the
  * same length, and every changed word a near-spelling of something heard
  * (two heard words joined count, for "grand mothers" -> "grandmother's").
+ * `knownNames` (lower-case words of the member's and their people's names)
+ * may appear even when not heard: "Tunday" -> "Tunde".
  */
-function isMishearingFix(original: string, fixed: string): boolean {
+export function isMishearingFix(
+  original: string,
+  fixed: string,
+  knownNames: ReadonlySet<string> = new Set(),
+): boolean {
   const heard = words(original);
   const proposed = words(fixed);
   if (heard.length === 0 || proposed.length === 0) return false;
@@ -245,12 +251,12 @@ function isMishearingFix(original: string, fixed: string): boolean {
     candidates.add(heard[i] + heard[i + 1]);
   }
   for (const noun of properNouns(fixed)) {
-    if (!candidates.has(noun)) return false;
+    if (!candidates.has(noun) && !knownNames.has(noun)) return false;
   }
 
   let changed = 0;
   for (const word of proposed) {
-    if (candidates.has(word)) continue;
+    if (candidates.has(word) || knownNames.has(word)) continue;
     const allowed = Math.max(1, Math.floor(word.length / 3));
     const near = [...candidates].some(
       candidate => editDistance(word, candidate) <= allowed,

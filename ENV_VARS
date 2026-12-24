@@ -55,6 +55,11 @@
    - DEV_MAILS / SUPPORT_MAILS: Comma-separated lists of email addresses.
    - DISCORD_FEEDBACK_WEBHOOK_URL: Discord webhook for feedback notifications.
 
+  9. Web Push (VAPID)
+   - VAPID_PUBLIC_KEY: VAPID public key for web push (generate with web-push generate-vapid-keys).
+   - VAPID_PRIVATE_KEY: VAPID private key for web push.
+   - VAPID_SUBJECT: Contact URI sent with web push requests (defaults to mailto:noreply@mymemento.io).
+
   8. Miscellaneous
    - TALLY_WEBHOOK_SECRET: Secret for verifying Tally.so webhooks.
    - FEATURE_FLAG_ENVIRONMENT: Environment name for feature flags.

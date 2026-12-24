@@ -3,6 +3,7 @@ import {responsHandler} from '../../../utils/helpers';
 import * as service from './operations-service';
 import {runAccountAction, type AccountAction} from './account-actions';
 import type {StaffRequest} from '../../../middleware/staff';
+import {questionDepthReport} from './question-depth';
 export async function accounts(
   req: Request,
   res: Response,
@@ -104,6 +105,23 @@ export async function accountAction(
         req.params.action as AccountAction,
         req.body?.reason,
       ),
+    );
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function questionDepth(
+  _req: Request,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    return responsHandler(
+      res,
+      200,
+      'Question depth',
+      await questionDepthReport(),
     );
   } catch (error) {
     next(error);
