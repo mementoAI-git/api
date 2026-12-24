@@ -65,10 +65,11 @@ REDIS_URL=redis://localhost:6379
 JWT_SECRET=your-jwt-secret-key
 
 # Email Configuration
-MAIL_HOST=smtp.example.com
-MAIL_PORT=465
-MAIL_USER=your-email@example.com
-MAIL_PASSWORD=your-email-password
+MAIL_HOST=smtp.resend.com
+MAIL_PORT=587
+MAIL_USER=resend
+MAIL_PASSWORD=re_your_resend_api_key
+MAIL_FROM_ADDRESS=noreply@yourdomain.com
 
 # OAuth Providers
 GOOGLE_ID=your-google-client-id
