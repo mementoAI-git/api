@@ -49,10 +49,10 @@ import redis from '../../../services/redis';
 import {PasswordRecoveryCodes} from '../../../services/password-recovery';
 import {
   FRONTEND_URL,
-  WEBAUTHN_RP_ID,
   WEBAUTHN_RP_NAME,
   WEBAUTHN_ORIGINS,
 } from '../../../utils/config';
+import {passkeyRpId, passkeyRpIds} from './passkey-rp';
 import type {RequestContext} from '../../../contracts/response';
 import type {SessionPayload} from '../../../contracts/session';
 import {
@@ -533,13 +533,16 @@ export async function verify2FALogin(
 // Passkey registration (requires authenticated user)
 // ---------------------------------------------------------------------------
 
-export async function beginPasskeyRegistration(userId: string) {
+export async function beginPasskeyRegistration(
+  userId: string,
+  origin?: string | null,
+) {
   const user = await User.findById(userId);
   if (!user) throw new NotFoundException('User not found');
 
   const options = await generateRegistrationOptions({
     rpName: WEBAUTHN_RP_NAME,
-    rpID: WEBAUTHN_RP_ID,
+    rpID: passkeyRpId(origin),
     userName: user.email,
     userDisplayName: user.first_name || user.email,
     attestationType: 'none',
@@ -580,7 +583,7 @@ export async function completePasskeyRegistration(
       >[0]['response'],
       expectedChallenge: expectedChallenge.toString(),
       expectedOrigin: WEBAUTHN_ORIGINS,
-      expectedRPID: WEBAUTHN_RP_ID,
+      expectedRPID: passkeyRpIds(),
     });
   } catch {
     throw new BadRequestException(
@@ -624,7 +627,10 @@ export async function completePasskeyRegistration(
 // Passkey authentication (public — no existing session required)
 // ---------------------------------------------------------------------------
 
-export async function beginPasskeyLogin(payload: IPasskeyLoginBegin) {
+export async function beginPasskeyLogin(
+  payload: IPasskeyLoginBegin,
+  origin?: string | null,
+) {
   const {email} = payload;
 
   let allowCredentials: {id: string}[] = [];
@@ -636,7 +642,7 @@ export async function beginPasskeyLogin(payload: IPasskeyLoginBegin) {
   }
 
   const options = await generateAuthenticationOptions({
-    rpID: WEBAUTHN_RP_ID,
+    rpID: passkeyRpId(origin),
     allowCredentials,
     userVerification: 'required',
   });
@@ -688,7 +694,7 @@ export async function completePasskeyLogin(
       >[0]['response'],
       expectedChallenge: expectedChallenge.toString(),
       expectedOrigin: WEBAUTHN_ORIGINS,
-      expectedRPID: WEBAUTHN_RP_ID,
+      expectedRPID: passkeyRpIds(),
       credential: {
         id: passkey.credential_id,
         publicKey,
