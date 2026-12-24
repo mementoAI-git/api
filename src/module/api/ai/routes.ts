@@ -191,6 +191,13 @@ router.put(
 );
 
 router.delete(
+  '/conversation/:id/attachments/:fileId',
+  gaurd,
+  validate(dto.messageAttachmentSchema),
+  ctrl.removeConversationAttachment,
+);
+
+router.delete(
   '/prompt/messages/:id/attachments/:fileId',
   gaurd,
   validate(dto.messageAttachmentSchema),

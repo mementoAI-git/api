@@ -2,7 +2,10 @@ import {afterAll, afterEach, beforeAll, describe, expect, it} from 'vitest';
 import File from '../../src/module/database/model/file';
 import Memory from '../../src/module/database/model/memory';
 import Message from '../../src/module/database/model/message';
-import {removeMessageAttachment} from '../../src/module/api/ai/message-attachments';
+import {
+  removeConversationAttachment,
+  removeMessageAttachment,
+} from '../../src/module/api/ai/message-attachments';
 import {messageAttachmentSchema} from '../../src/module/api/ai/dto';
 import {
   clearTestDatabase,
@@ -129,6 +132,28 @@ describe('removing a photo from a chat message', () => {
       (await Message.findById(mine.id).lean())?.attatchments.map(String),
     ).toEqual([file.id]);
     expect((await File.findById(file.id).lean())?.deleted).toBeFalsy();
+  });
+
+  it('finds the message from the conversation', async () => {
+    const owner = await createUserFixture();
+    const file = await createFile(owner.id, 'gallery.jpg');
+    const message = await Message.create({
+      user: owner.id,
+      memory: 'c1',
+      role: 'user',
+      text: 'Shared',
+      attatchments: [file.id],
+    });
+
+    const result = await removeConversationAttachment(owner.id, 'c1', file.id);
+
+    expect(result.data.id).toBe(message.id);
+    expect(
+      (await Message.findById(message.id).lean())?.attatchments,
+    ).toHaveLength(0);
+    await expect(
+      removeConversationAttachment(owner.id, 'c2', file.id),
+    ).rejects.toThrow('Attachment not found');
   });
 
   it('only accepts ids', () => {

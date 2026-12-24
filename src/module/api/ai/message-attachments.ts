@@ -49,3 +49,25 @@ export async function removeMessageAttachment(
     data: {id: messageId, attatchments: remaining, deleted},
   };
 }
+
+/**
+ * The same, for screens that list a chat's files without their messages
+ * (Shared media): finds the member's own message in the conversation that
+ * holds the file.
+ */
+export async function removeConversationAttachment(
+  userId: string,
+  conversationId: string,
+  fileId: string,
+) {
+  const message = await Message.findOne({
+    memory: conversationId,
+    user: userId,
+    role: 'user',
+    attatchments: fileId,
+  })
+    .select('_id')
+    .lean();
+  if (!message) throw new NotFoundException('Attachment not found');
+  return removeMessageAttachment(userId, String(message._id), fileId);
+}
