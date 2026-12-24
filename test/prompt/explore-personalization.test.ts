@@ -28,7 +28,7 @@ void test('prohibits unsupported sensitive assumptions and hidden reasoning', ()
     EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION,
     /exactly one question/i,
   );
-  assert.match(EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION, /plain text/i);
+  assert.match(EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION, /JSON object/i);
   assert.match(EXPLORE_PERSONALIZATION_SYSTEM_INSTRUCTION, /do not reveal/i);
 });
 
