@@ -190,6 +190,13 @@ router.put(
   ctrl.setMessageReaction,
 );
 
+router.delete(
+  '/prompt/messages/:id/attachments/:fileId',
+  gaurd,
+  validate(dto.messageAttachmentSchema),
+  ctrl.removeMessageAttachment,
+);
+
 router.patch(
   '/conversation/:id/rename',
   gaurd,

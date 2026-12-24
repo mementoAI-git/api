@@ -1,5 +1,6 @@
 import {resolveDigitalMindName} from '../user/companion';
 import {setMemberReaction} from './message-reactions';
+import {removeMessageAttachment as removeAttachmentFromMessage} from './message-attachments';
 import {
   callStartedAt,
   issueCallTicket,
@@ -742,6 +743,23 @@ export async function setMessageReaction(
       req.auth.id,
       String(req.params.id),
       req.body.emoji,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function removeMessageAttachment(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await removeAttachmentFromMessage(
+      req.auth.id,
+      String(req.params.id),
+      String(req.params.fileId),
     );
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {

@@ -303,6 +303,13 @@ export const renameConversationSchema = z.object({
 });
 
 // Delete conversation
+export const messageAttachmentSchema = z.object({
+  params: z.strictObject({
+    id: mongoIdSchema,
+    fileId: mongoIdSchema,
+  }),
+});
+
 export const deleteConversationSchema = z.object({
   params: z.strictObject({
     id: mongoIdSchema,
