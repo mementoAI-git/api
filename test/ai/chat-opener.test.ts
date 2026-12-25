@@ -28,7 +28,6 @@ import Prompt from '../../src/module/database/model/prompt';
 import {
   buildFieldOpener,
   buildStoryOpener,
-  OPENER_TURN,
 } from '../../src/module/api/ai/opener';
 import {
   handleStreaming,
@@ -79,15 +78,41 @@ describe('Memento opens the chat', () => {
       source: 'starter',
     });
 
-    const brief = await buildFieldOpener(user.id, 'memories_experiences');
+    const {turn, approach} = await buildFieldOpener(
+      user.id,
+      'memories_experiences',
+      () => 0,
+    );
 
-    expect(brief).toContain('Summer at Grandma Ada’s farm');
-    expect(brief).toContain('We picked plums every morning.');
-    expect(brief).not.toContain('Unsaved draft');
-    expect(brief).toContain('What adventure would you take again?');
-    expect(brief).not.toContain('favourite song');
-    expect(brief).toContain('offer 2 to 4 specific threads');
-    expect(brief).toContain('little saved here yet');
+    expect(turn).toContain('Summer at Grandma Ada’s farm');
+    expect(turn).toContain('We picked plums every morning.');
+    expect(turn).not.toContain('Unsaved draft');
+    expect(turn).toContain('What adventure would you take again?');
+    expect(turn).not.toContain('favourite song');
+    // One memory is thin, so it starts with easy starting points.
+    expect(approach).toBe('starters');
+    expect(turn).toContain('little is saved here yet');
+    expect(turn).toContain('Do not start with "Looks like"');
+  });
+
+  it('varies the way in from one opener to the next', async () => {
+    const user = await createUserFixture();
+    for (const title of ['First job', 'Leaving the bank']) {
+      await Memory.create({
+        user: user.id,
+        type: 'story',
+        status: 'save',
+        title,
+        dimensions: ['work_purpose'],
+      });
+    }
+    const approaches = new Set<string>();
+    for (const roll of [0, 0.5, 0.99]) {
+      approaches.add(
+        (await buildFieldOpener(user.id, 'work_purpose', () => roll)).approach,
+      );
+    }
+    expect(approaches).toEqual(new Set(['threads', 'question', 'gap']));
   });
 
   it('briefs a story the host owns, and refuses anyone else’s', async () => {
@@ -101,9 +126,10 @@ describe('Memento opens the chat', () => {
       body: '<p>We told stories by candlelight.</p>',
     });
 
-    const brief = await buildStoryOpener(user.id, story.id);
-    expect(brief).toContain('The night the power went out');
-    expect(brief).toContain('what stood out to you in this story');
+    const {turn} = await buildStoryOpener(user.id, story.id, () => 0);
+    expect(turn).toContain('"The night the power went out"');
+    expect(turn).toContain('We told stories by candlelight.');
+    expect(turn).toContain('about this story only');
     await expect(buildStoryOpener(other.id, story.id)).rejects.toThrow();
   });
 
@@ -124,8 +150,9 @@ describe('Memento opens the chat', () => {
       user.id,
     );
     const call = vi.mocked(streamCriticalChatResponse).mock.calls.at(-1)?.[0];
-    expect(call?.latestUserText).toBe(OPENER_TURN);
-    expect(call?.systemInstruction).toContain('OPENING THIS CONVERSATION');
+    expect(call?.latestUserText).toContain('"Heritage');
+    expect(call?.latestUserText).toContain('[From the app, not the host]');
+    expect(call?.systemInstruction).toContain('OPENING TURN');
     expect(result.userText).toBe('');
     expect(await result.userMessageSaved).toBe(true);
 

@@ -15,7 +15,7 @@ import {geminiAuthClient, GEMINI_LIVE_MODEL} from '../../../services/gemini';
 import {extractJson, isEmpty, uploadMimeBaseType} from '../../../utils/helpers';
 import {IPagination} from '../../../utils/interface';
 import {IPrompt, IStartMemory} from './interface';
-import {buildOpener, OPENER_TURN} from './opener';
+import {buildOpener, type OpenerBrief} from './opener';
 import File, {ITranscriptionData} from '../../database/model/file';
 import {
   BadRequestException,
@@ -418,7 +418,7 @@ export async function prompt(
   const hasAttachments = !opener && !isEmpty(payload?.attachments);
   const openerReady = opener
     ? timer.time('opener', () => buildOpener(user_id, opener))
-    : Promise.resolve('');
+    : Promise.resolve<OpenerBrief | null>(null);
   openerReady.catch(() => {});
 
   if (!opener && !userText && !hasAttachments) {
@@ -516,7 +516,7 @@ export async function prompt(
   // The context is built while the recall finishes; its block is filled in
   // when it arrives.
   const systemInstruction = await timer.time('context', async () => {
-    const [base, recall, lookups, pages, openerContext] = await Promise.all([
+    const [base, recall, lookups, pages, openerBrief] = await Promise.all([
       prompts.createSystemContext(
         user,
         payload.memory,
@@ -552,7 +552,7 @@ export async function prompt(
           ? CHAT_REPLY_GUIDANCE
           : CHAT_REPLY_GUIDANCE_PLAIN
         : '') +
-      openerContext
+      (openerBrief?.context ?? '')
     );
   });
   const links = {
@@ -614,7 +614,9 @@ export async function prompt(
     };
   }
 
-  const turnText = opener ? OPENER_TURN : userText || payload.text;
+  const turnText = opener
+    ? ((await openerReady)?.turn ?? '')
+    : userText || payload.text;
   const routing = await timer.time('model', () =>
     streamCriticalChatResponse({
       userId: user_id,
