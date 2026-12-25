@@ -1,5 +1,6 @@
 import {isValidReaction} from './message-reactions';
 import {z} from 'zod';
+import {ENRICHMENT_CATEGORIES} from '../../../services/enrichment';
 
 const mongoIdSchema = z
   .string()
@@ -20,12 +21,21 @@ export const promptSchema = z.object({
           text: z.string(),
         })
         .optional(),
+      opener: z
+        .discriminatedUnion('kind', [
+          z.object({
+            kind: z.literal('field'),
+            field: z.enum(ENRICHMENT_CATEGORIES),
+          }),
+          z.object({kind: z.literal('story'), story: mongoIdSchema}),
+        ])
+        .optional(),
     })
     .refine(
       data => {
         const hasText = (data.text ?? '').length > 0;
         const hasAttachments = (data.attachments ?? []).length > 0;
-        return hasText || hasAttachments;
+        return Boolean(data.opener) || hasText || hasAttachments;
       },
       {
         message: 'Send at least a message or an attachment',

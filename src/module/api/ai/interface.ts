@@ -1,6 +1,10 @@
+import type {ChatOpener} from './opener';
+
 export interface IPrompt {
   digitalMindName?: string;
   text: string;
+  /** Memento opens the chat itself; text and attachments are ignored. */
+  opener?: ChatOpener;
   attachments?: string[];
   /** Quoted message the user is replying to — passed through to be persisted on the user message */
   replyTo?: {role: string; text: string};

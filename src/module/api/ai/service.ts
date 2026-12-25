@@ -15,6 +15,7 @@ import {geminiAuthClient, GEMINI_LIVE_MODEL} from '../../../services/gemini';
 import {extractJson, isEmpty, uploadMimeBaseType} from '../../../utils/helpers';
 import {IPagination} from '../../../utils/interface';
 import {IPrompt, IStartMemory} from './interface';
+import {buildOpener, OPENER_TURN} from './opener';
 import File, {ITranscriptionData} from '../../database/model/file';
 import {
   BadRequestException,
@@ -411,10 +412,16 @@ export async function prompt(
   const requestStart = Date.now();
   const currentMemory = await assertOwnedMemory(payload.memory, user_id);
   const timer = new StepTimer();
-  const userText = (payload.text ?? '').trim();
-  const hasAttachments = !isEmpty(payload?.attachments);
+  // Memento speaks first: nothing from the host is read, saved or shown.
+  const opener = payload.opener;
+  const userText = opener ? '' : (payload.text ?? '').trim();
+  const hasAttachments = !opener && !isEmpty(payload?.attachments);
+  const openerReady = opener
+    ? timer.time('opener', () => buildOpener(user_id, opener))
+    : Promise.resolve('');
+  openerReady.catch(() => {});
 
-  if (!userText && !hasAttachments) {
+  if (!opener && !userText && !hasAttachments) {
     throw new BadRequestException('Prompt must contain text or attachments');
   }
 
@@ -465,24 +472,27 @@ export async function prompt(
     content: message.parts?.[0]?.text || '',
   })) as GroqMessage[];
   // Runs alongside the context; a slow or failed lookup is skipped.
-  const lookupsReady = timer.time('lookups', () =>
-    lookUpForChat({
-      userId: user_id,
-      memoryId: payload.memory,
-      origin,
-      features,
-      onStatus,
-      attachments: payload.attachments ?? [],
-      text: userText,
-      history: groqHistory,
-    }).catch(() => ({
-      context: '',
-      targets: new Map(),
-      calls: [],
-      confirmations: [],
-      dones: [],
-    })),
-  );
+  const noLookups = {
+    context: '',
+    targets: new Map(),
+    calls: [] as string[],
+    confirmations: [],
+    dones: [],
+  };
+  const lookupsReady = opener
+    ? Promise.resolve(noLookups)
+    : timer.time('lookups', () =>
+        lookUpForChat({
+          userId: user_id,
+          memoryId: payload.memory,
+          origin,
+          features,
+          onStatus,
+          attachments: payload.attachments ?? [],
+          text: userText,
+          history: groqHistory,
+        }).catch(() => noLookups),
+      );
   // "Remember that…" and "forget that…" are chat tools now; the wording
   // match stays as the fallback when the lookup step did not run or pick them.
   const looked = await lookupsReady;
@@ -506,7 +516,7 @@ export async function prompt(
   // The context is built while the recall finishes; its block is filled in
   // when it arrives.
   const systemInstruction = await timer.time('context', async () => {
-    const [base, recall, lookups, pages] = await Promise.all([
+    const [base, recall, lookups, pages, openerContext] = await Promise.all([
       prompts.createSystemContext(
         user,
         payload.memory,
@@ -521,6 +531,7 @@ export async function prompt(
       recallReady,
       lookupsReady,
       pagesReady,
+      openerReady,
     ]);
     const longTermContext = recall.text;
     const linkContext = pages.length
@@ -540,7 +551,8 @@ export async function prompt(
         ? features.links
           ? CHAT_REPLY_GUIDANCE
           : CHAT_REPLY_GUIDANCE_PLAIN
-        : '')
+        : '') +
+      openerContext
     );
   });
   const links = {
@@ -602,14 +614,15 @@ export async function prompt(
     };
   }
 
+  const turnText = opener ? OPENER_TURN : userText || payload.text;
   const routing = await timer.time('model', () =>
     streamCriticalChatResponse({
       userId: user_id,
       requestStart,
-      userTextForGroqRouting: userText || payload.text,
+      userTextForGroqRouting: turnText,
       systemInstruction,
       groqHistory,
-      latestUserText: userText || payload.text,
+      latestUserText: turnText,
       task: 'chat_primary',
       metricsEndpoint: '/ai/prompt',
       memoryIdForMetrics: payload.memory,
@@ -620,7 +633,7 @@ export async function prompt(
           history: createChatHistory(messages),
         });
         const messageContent: PartListUnion =
-          content.length > 0 ? content : [userText || 'Hello'];
+          content.length > 0 ? content : [turnText || 'Hello'];
         return chat.sendMessageStream({message: messageContent});
       },
       buildOpenRouterMessages: (): OpenRouterMessage[] => [
@@ -632,16 +645,18 @@ export async function prompt(
               : ('user' as const),
           content: message.parts?.[0]?.text || '',
         })),
-        {role: 'user', content: userText || payload.text || 'Hello'},
+        {role: 'user', content: turnText || 'Hello'},
       ],
     }),
   );
 
   // Saved while the reply streams; handleStreaming waits for it before
   // saving the reply, so the two stay in order.
-  const userMessageSaved = routing.recordUserMessageInDb
-    ? saveUserMessage(payload, user_id, Boolean(currentMemory.prompt_type))
-    : Promise.resolve(false);
+  const userMessageSaved = !routing.recordUserMessageInDb
+    ? Promise.resolve(false)
+    : opener
+      ? Promise.resolve(true)
+      : saveUserMessage(payload, user_id, Boolean(currentMemory.prompt_type));
   logger.info(
     {userId: user_id, ms: timer.total(), steps: timer.steps},
     'Chat reply started',
@@ -655,6 +670,7 @@ export async function prompt(
     dones,
     userText,
     userMessageSaved,
+    opened: Boolean(opener),
   };
 }
 
@@ -706,6 +722,8 @@ export async function handleStreaming(
     confirmations?: PendingConfirmation[];
     /** Actions done straight away, shown after the reply with Undo. */
     dones?: DoneAction[];
+    /** Memento spoke first, so only its reply is saved. */
+    opened?: boolean;
   } = {},
 ) {
   let text = '';
@@ -778,7 +796,7 @@ export async function handleStreaming(
 
     // Update message count and last_active for summarization tracking
     await Memory.findByIdAndUpdate(memory, {
-      $inc: {message_count: 2},
+      $inc: {message_count: sent.opened ? 1 : 2},
       $set: {last_active: dayjs().toDate()},
     });
     if (completed) {

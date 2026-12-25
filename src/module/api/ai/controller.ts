@@ -127,6 +127,7 @@ export async function prompt(req: IRequest, res: Response, next: NextFunction) {
         links: response.links,
         confirmations: response.confirmations,
         dones: response.dones,
+        opened: response.opened,
       },
     );
   } catch (error) {
