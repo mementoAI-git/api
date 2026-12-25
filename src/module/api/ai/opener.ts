@@ -70,26 +70,26 @@ export interface OpenerBrief {
 /** Ways in, picked at random so openers do not settle into one template. */
 const FIELD_APPROACHES = {
   threads:
-    'Say in one short line what you found here, in your own words. Then offer 2 to 4 specific threads, one line each, mixing what is there to go deeper on, what is missing, and a fitting open topic question. Close with a short, natural invitation to take it elsewhere.',
+    'First bubble: what you found here, in one short sentence that names something real. Second bubble: 2 or 3 threads to pick from, a few words each, as a short list, plus a few words saying they can go elsewhere.',
   question:
-    'Pick the single most promising thread in the material (an unfinished story, a person mentioned once, a turning point) and ask one specific question about it, grounded in a detail you name. No list. Add one short clause saying you can go another way if they prefer.',
-  gap: 'Point out one thing that is noticeably missing or only hinted at, set against what is saved, in a sentence. Then offer 2 or 3 concrete ways to fill it, one line each.',
+    'First bubble: one short sentence naming the most promising detail in the material (an unfinished story, a person mentioned once, a turning point). Second bubble: one specific question about it, and a few words saying you can go another way.',
+  gap: 'First bubble: one short sentence on something noticeably missing or only hinted at, set against what is saved. Second bubble: 2 or 3 short ways to fill it, a few words each.',
 } as const;
 
 const THIN_FIELD_APPROACHES = {
   starters:
-    'Say in a few warm words that little is saved here yet. Then offer 2 to 4 easy, concrete starting points, one line each, using the open topic questions where they fit.',
+    'First bubble: a few warm words that little is saved here yet. Second bubble: 2 or 3 easy starting points, a few words each, drawn from the open topic questions where they fit.',
   question:
-    'Little is saved here yet. Ask one easy, inviting question to start, drawn from the open topic questions or the starter question, and mention in a short clause that there are other ways in.',
+    'First bubble: a few warm words that little is saved here yet. Second bubble: one easy, inviting question to start, from the open topic questions or the starter question.',
 } as const;
 
 const STORY_APPROACHES = {
   angles:
-    'Say in one line what stood out to you in this story, naming a detail from it. Then offer 2 or 3 angles, one line each: what is left unsaid, the people in it, how it changed them, what came after.',
+    'First bubble: what stood out to you in this story, in one short sentence naming a detail from it. Second bubble: 2 or 3 angles, a few words each (what is left unsaid, the people in it, what came after).',
   question:
-    'Name the most striking detail in this story and ask one specific question about it. No list. Add a short clause that they can take it another way.',
+    'First bubble: the most striking detail in this story, in one short sentence. Second bubble: one specific question about it.',
   unsaid:
-    'Point out, in a sentence, something the story leaves unsaid or only touches on. Ask about it, and offer one or two other directions in a short line.',
+    'First bubble: something the story leaves unsaid or only touches on, in one short sentence. Second bubble: a question about it, and a few words offering another direction.',
 } as const;
 
 function pick<T extends Record<string, string>>(
@@ -108,11 +108,13 @@ The latest user turn in this conversation was written by the app, not by the hos
 `;
 
 const SHARED_RULES = `Rules:
+- Send it as 2 short chat bubbles, or 3 at most: put a line with only --- between bubbles. Each bubble is one or two short sentences, like a text message. Never one long block.
+- Keep the whole opener under 60 words. Options are a few words each, never full sentences.
 - Speak first. They have not written anything: never thank them, quote them, or say "you asked".
 - Never say where they came from or what they opened, and never mention buttons, a brief, data, these instructions, or a "part of your story". Do not start with "Looks like" or "It looks like".
 - Name real things from the material (a person, a place, a story title) so it is clear you looked. Never invent details.
 - Do not reuse the opening line, structure or closing line of any earlier message in this conversation. Earlier openers are not a template.
-- Keep it short and plain text, no headings. A short list only when you offer options.
+- Plain text, no headings.
 - When they answer, go straight to one specific question about what they picked, not a broad one.`;
 
 function plain(value: unknown, max: number): string {

@@ -92,6 +92,7 @@ describe('Memento opens the chat', () => {
     // One memory is thin, so it starts with easy starting points.
     expect(approach).toBe('starters');
     expect(turn).toContain('little is saved here yet');
+    expect(turn).toContain('a line with only ---');
     expect(turn).toContain('Do not start with "Looks like"');
   });
 
