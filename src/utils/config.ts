@@ -154,6 +154,11 @@ export const ELEVENLABS_BASE_URL =
 // for call transcripts when ElevenLabs Scribe can't be reached.
 export const SPEECH_SERVER_URL = process.env.SPEECH_SERVER_URL;
 export const SPEECH_SERVER_TOKEN = process.env.SPEECH_SERVER_TOKEN;
+// Chat dictation is heard by the speech server first ("speech_server"), with
+// the hosted engines as backup. "hosted" puts Gemini first again.
+export const DICTATION_ENGINE = (
+  process.env.DICTATION_ENGINE || 'speech_server'
+).toLowerCase();
 export const ELEVENLABS_TTS_MODEL_ID =
   process.env.ELEVENLABS_TTS_MODEL_ID || 'eleven_multilingual_v2';
 export const ASR_PROVIDER = (

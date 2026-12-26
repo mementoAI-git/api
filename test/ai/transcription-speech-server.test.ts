@@ -81,21 +81,72 @@ describe('transcribeAudio with the speech server', () => {
   });
   afterAll(closeTestDatabase);
 
-  it('falls back to the speech server for dictation when Gemini fails', async () => {
-    mocks.router.mockRejectedValue(new Error('503 high demand'));
+  it('hears dictation on the speech server first, with names', async () => {
     mocks.fallback.mockResolvedValue({full_text: 'Remind me tomorrow.'});
 
     const result = await transcribeAudio(dictation, undefined);
 
     expect(result.data).toEqual({full_text: 'Remind me tomorrow.'});
+    expect(mocks.router).not.toHaveBeenCalled();
     expect(mocks.fallback).toHaveBeenCalledWith(
       expect.objectContaining({
         audio: dictation.file.buffer,
         mimeType: 'audio/m4a',
         textOnly: true,
         cleanup: true,
+        vocabulary: expect.any(Array),
       }),
     );
+  });
+
+  it('uses Gemini when the speech server fails, without asking it twice', async () => {
+    mocks.fallback.mockRejectedValue(new Error('Speech server failed (503)'));
+    mocks.router.mockResolvedValue({
+      data: {full_text: 'Remind me tomorrow.'},
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      usedFallback: false,
+    });
+
+    const result = await transcribeAudio(dictation, undefined);
+
+    expect(result.data).toEqual({full_text: 'Remind me tomorrow.'});
+    expect(mocks.fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('uses Gemini when the speech server hears nothing', async () => {
+    mocks.fallback.mockResolvedValue({full_text: ''});
+    mocks.router.mockResolvedValue({
+      data: {full_text: 'Quiet words.'},
+      provider: 'gemini',
+      model: 'gemini-2.5-flash',
+      usedFallback: false,
+    });
+
+    const result = await transcribeAudio(dictation, undefined);
+
+    expect(result.data).toEqual({full_text: 'Quiet words.'});
+  });
+
+  it('gives up when both the speech server and Gemini fail', async () => {
+    mocks.fallback.mockRejectedValue(new Error('Speech server failed (503)'));
+    mocks.router.mockRejectedValue(new Error('503 high demand'));
+    await expect(transcribeAudio(dictation, undefined)).rejects.toThrow('503');
+    expect(mocks.fallback).toHaveBeenCalledTimes(1);
+  });
+
+  it('a plain recording still tries Gemini first', async () => {
+    mocks.router.mockRejectedValue(new Error('503 high demand'));
+    mocks.fallback.mockResolvedValue({full_text: 'Remind me tomorrow.'});
+
+    const result = await transcribeAudio(
+      {...dictation, cleanup: false},
+      undefined,
+    );
+
+    expect(result.data).toEqual({full_text: 'Remind me tomorrow.'});
+    expect(mocks.router).toHaveBeenCalledTimes(1);
+    expect(mocks.fallback).toHaveBeenCalledTimes(1);
   });
 
   it('passes the error on when the speech server is not set up', async () => {

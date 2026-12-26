@@ -5,9 +5,11 @@ import {sentencesFromWords} from './fluid-timing';
 import {correctRecordingTranscript} from './recording-correction';
 
 /**
- * Transcribes audio on our own speech server when Gemini can't. Dictation
- * (`textOnly`) uses the fast lane and, when asked, the usual tidy-up; saved
- * recordings get timed sentences and a careful mishearing pass.
+ * Transcribes audio on our own speech server: first choice for chat dictation,
+ * and the backup when Gemini can't hear a saved recording. Dictation
+ * (`textOnly`) uses the fast lane and, when asked, the usual tidy-up with the
+ * person's names; saved recordings get timed sentences and a careful
+ * mishearing pass.
  */
 export async function transcribeWithFluidFallback(input: {
   audio: Buffer;
@@ -24,7 +26,11 @@ export async function transcribeWithFluidFallback(input: {
   );
   if (input.textOnly) {
     const raw = words.map(word => word.text).join(' ');
-    return {full_text: input.cleanup ? await tidyDictation(raw) : raw};
+    return {
+      full_text: input.cleanup
+        ? await tidyDictation(raw, input.vocabulary)
+        : raw,
+    };
   }
   const sentences = sentencesFromWords(words);
   const segments = input.userId
