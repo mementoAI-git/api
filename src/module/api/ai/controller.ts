@@ -1,6 +1,10 @@
 import {resolveDigitalMindName} from '../user/companion';
 import {setMemberReaction} from './message-reactions';
 import {
+  removeConversationAttachment as removeAttachmentFromConversation,
+  removeMessageAttachment as removeAttachmentFromMessage,
+} from './message-attachments';
+import {
   callStartedAt,
   issueCallTicket,
   readCallTicket,
@@ -123,6 +127,7 @@ export async function prompt(req: IRequest, res: Response, next: NextFunction) {
         links: response.links,
         confirmations: response.confirmations,
         dones: response.dones,
+        opened: response.opened,
       },
     );
   } catch (error) {
@@ -742,6 +747,40 @@ export async function setMessageReaction(
       req.auth.id,
       String(req.params.id),
       req.body.emoji,
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function removeMessageAttachment(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await removeAttachmentFromMessage(
+      req.auth.id,
+      String(req.params.id),
+      String(req.params.fileId),
+    );
+    return responsHandler(res, StatusCodes.OK, message, data);
+  } catch (error) {
+    next(error);
+  }
+}
+
+export async function removeConversationAttachment(
+  req: IRequest,
+  res: Response,
+  next: NextFunction,
+) {
+  try {
+    const {message, data} = await removeAttachmentFromConversation(
+      req.auth.id,
+      String(req.params.id),
+      String(req.params.fileId),
     );
     return responsHandler(res, StatusCodes.OK, message, data);
   } catch (error) {

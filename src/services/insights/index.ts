@@ -81,7 +81,7 @@ export function nextRefreshDelayMs(random: () => number = Math.random): number {
   return days * DAY_MS;
 }
 
-function liveMemoryQuery(
+export function liveMemoryQuery(
   userId: string,
   extra: FilterQuery<IMemory> = {},
 ): FilterQuery<IMemory> {
