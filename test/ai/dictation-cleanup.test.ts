@@ -55,6 +55,18 @@ describe('dictation cleanup', () => {
     );
   });
 
+  it("spells the person's names the way they do", async () => {
+    const generate = vi
+      .spyOn(gemini.models, 'generateContent')
+      .mockResolvedValue({text: '{"full_text":"Call Adaeze."}'} as never);
+    expect(await tidyDictation('call ada easy', ['Adaeze'])).toBe(
+      'Call Adaeze.',
+    );
+    expect(JSON.stringify(generate.mock.calls[0][0])).toContain(
+      'often uses: Adaeze',
+    );
+  });
+
   it('tidies Whisper dictation after transcription', async () => {
     asr.transcribe.mockResolvedValue({
       provider: 'groq',

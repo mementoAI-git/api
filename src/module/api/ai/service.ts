@@ -112,6 +112,7 @@ import {
   VOICE_TURN_AB_PERCENT,
   OPENAI_LIVE_MODEL,
   FRONTEND_URL,
+  DICTATION_ENGINE,
 } from '../../../utils/config';
 import {
   ensureStoryAutogenTagCount,
@@ -1010,40 +1011,79 @@ export async function transcribeAudio(
 
   const userId = ownerId ?? (file?.user ? String(file.user) : undefined);
   let heardBySpeechServer = false;
-  let result: Awaited<ReturnType<typeof transcribeWithConfiguredAsr>>;
-  try {
-    result = await transcribeWithConfiguredAsr({
-      transcriptionPrompt: prompt,
-      textOnly,
-      processedFilePart: processedFile,
-      vocabulary,
-    });
-  } catch (asrError) {
-    // Every hosted engine failed: our own speech server is the last resort.
-    if (!isFluidSpeechConfigured()) throw asrError;
-    logger.warn(
-      {err: asrError, kind: input.kind},
-      'Hosted transcription failed; using the speech server',
-    );
-    const audio =
-      input.kind === 'recording'
-        ? input.file.buffer
-        : await readStoredAudio(file as NonNullable<typeof file>);
-    const data = await transcribeWithFluidFallback({
-      audio,
-      mimeType: input.kind === 'recording' ? input.mimeType : file!.type,
-      textOnly,
-      cleanup,
-      vocabulary,
-      userId,
-    });
-    heardBySpeechServer = true;
-    result = {
-      data,
-      provider: 'fluid',
-      model: 'fluid-speech-pro',
-      usedFallback: true,
-    };
+  let speechServerTried = false;
+  let result: Awaited<ReturnType<typeof transcribeWithConfiguredAsr>> | null =
+    null;
+  // Chat dictation: our own speech server hears it first; the hosted engines
+  // take over if it fails or hears nothing.
+  if (
+    input.kind === 'recording' &&
+    cleanup &&
+    DICTATION_ENGINE === 'speech_server' &&
+    isFluidSpeechConfigured()
+  ) {
+    speechServerTried = true;
+    try {
+      const data = await transcribeWithFluidFallback({
+        audio: input.file.buffer,
+        mimeType: input.mimeType,
+        textOnly,
+        cleanup,
+        vocabulary,
+        userId,
+      });
+      if (hasTranscriptText(data)) {
+        heardBySpeechServer = true;
+        result = {
+          data,
+          provider: 'fluid',
+          model: 'fluid-speech-pro',
+          usedFallback: false,
+        };
+      }
+    } catch (error) {
+      logger.warn(
+        {err: error},
+        'Speech server could not hear dictation; using hosted engines',
+      );
+    }
+  }
+  if (!result) {
+    try {
+      result = await transcribeWithConfiguredAsr({
+        transcriptionPrompt: prompt,
+        textOnly,
+        processedFilePart: processedFile,
+        vocabulary,
+      });
+    } catch (asrError) {
+      // Every hosted engine failed: our own speech server is the last resort,
+      // unless it already failed on this dictation.
+      if (!isFluidSpeechConfigured() || speechServerTried) throw asrError;
+      logger.warn(
+        {err: asrError, kind: input.kind},
+        'Hosted transcription failed; using the speech server',
+      );
+      const audio =
+        input.kind === 'recording'
+          ? input.file.buffer
+          : await readStoredAudio(file as NonNullable<typeof file>);
+      const data = await transcribeWithFluidFallback({
+        audio,
+        mimeType: input.kind === 'recording' ? input.mimeType : file!.type,
+        textOnly,
+        cleanup,
+        vocabulary,
+        userId,
+      });
+      heardBySpeechServer = true;
+      result = {
+        data,
+        provider: 'fluid',
+        model: 'fluid-speech-pro',
+        usedFallback: true,
+      };
+    }
   }
   void recordAiMetric({
     event: 'ai_route',
@@ -1060,7 +1100,7 @@ export async function transcribeAudio(
   if (cleanup && !heardBySpeechServer && result.provider === groq.providerId) {
     result.data = {
       ...result.data,
-      full_text: await tidyDictation(result.data.full_text ?? ''),
+      full_text: await tidyDictation(result.data.full_text ?? '', vocabulary),
     };
   }
 

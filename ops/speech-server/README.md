@@ -6,9 +6,11 @@ API. It returns timed words; the API decides speakers and tidies the text.
 - **Call recordings**: when ElevenLabs Scribe can't (no key, out of credit,
   down). Speakers come from matching the words to the live transcript
   (`src/module/api/ai/voice/call-retranscribe.ts`).
-- **Saved recordings and chat dictation**: when Gemini can't. Recordings then
-  get a careful mishearing pass; dictation the usual tidy-up
-  (`src/services/asr/fluid-fallback.ts`).
+- **Chat dictation**: first choice. The words are tidied with the person's
+  names and spellings, and Gemini takes over when this server fails or hears
+  nothing. Set `DICTATION_ENGINE=hosted` to put Gemini first again.
+- **Saved recordings**: when Gemini can't. They then get a careful
+  mishearing pass (`src/services/asr/fluid-fallback.ts`).
 - **Timings for saved recordings**: after Gemini transcribes one, its
   sentences are re-timed from this server's word timings, so the player's
   highlight follows the audio (`src/services/asr/fluid-timing.ts`).

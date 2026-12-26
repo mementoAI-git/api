@@ -32,16 +32,23 @@ const CLEANUP_TIMEOUT_MS = 8000;
  * Tidies a raw transcript (from Whisper, which can't follow instructions). Never loses
  * what was said: any failure returns the raw text unchanged.
  */
-export async function tidyDictation(raw: string): Promise<string> {
+export async function tidyDictation(
+  raw: string,
+  /** Names and words this person uses, so misheard ones are spelled right. */
+  vocabulary: readonly string[] = [],
+): Promise<string> {
   const text = raw.trim();
   if (!text) return text;
+  const names = vocabulary.length
+    ? `\n\nNames and words this person often uses: ${vocabulary.join(', ')}. When the transcript clearly means one of these but spells or hears it differently, use this spelling. Never add them otherwise.`
+    : '';
   try {
     const response = await gemini.models.generateContent({
       model: GEMINI_MODEL,
       contents: createUserContent([
         `Tidy this raw speech transcript into the text the speaker means to type.
 
-${DICTATION_RULES}
+${DICTATION_RULES}${names}
 
 Return only a JSON object: {"full_text":"the tidied text"}.
 
